@@ -1356,6 +1356,39 @@ func TestInfoListsCodexModels(t *testing.T) {
 	}
 }
 
+func TestCodexMaxContext(t *testing.T) {
+	model := testmodel.Start(nil)
+	defer model.Close()
+	root := t.TempDir()
+	u := strconv.Quote(model.URL)
+	writeModels(t, root, `{"providers":{`+
+		`"default":{"api":"codex","baseUrl":`+u+`},`+
+		`"off":{"api":"codex","baseUrl":`+u+`,"maxContext":[]},`+
+		`"luna":{"api":"codex","baseUrl":`+u+`,"maxContext":["gpt-6-luna"]},`+
+		`"pinned":{"api":"codex","baseUrl":`+u+`,"modelOverrides":{"gpt-6.1-sol":{"contextWindow":600000}}}}}`)
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+	for upstream, want := range map[string]map[string]int{
+		"default": {"gpt-6.1-sol": 872000, "gpt-6-luna": 272000},
+		"off":     {"gpt-6.1-sol": 500000, "gpt-6-luna": 272000},
+		"luna":    {"gpt-6.1-sol": 500000, "gpt-6-luna": 872000},
+		"pinned":  {"gpt-6.1-sol": 600000, "gpt-6-luna": 272000},
+	} {
+		res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream="+upstream, "", strconv.Itoa(wire.Version), token)
+		var out wire.Info
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("info of %s: status %d, %v", upstream, res.StatusCode, err)
+		}
+		got := map[string]int{}
+		for _, m := range out.Models {
+			got[m.ID] = m.ContextWindow
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: context windows %v, want %v", upstream, got, want)
+		}
+	}
+}
+
 func TestSomaUpstreamRefused(t *testing.T) {
 	var mu sync.Mutex
 	reached := 0

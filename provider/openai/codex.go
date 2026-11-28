@@ -47,7 +47,7 @@ func init() {
 		} else if !ok {
 			return nil, auth.ErrNoLogin
 		}
-		return NewCodex(p.Name, p.BaseURL, auth.NewCodexSource(cfg.Root, auth.Issuer), p.Headers, nil).codexModels(ctx)
+		return NewCodex(p.Name, p.BaseURL, auth.NewCodexSource(cfg.Root, auth.Issuer), p.Headers, nil).codexModels(ctx, p.MaxContextModels())
 	})
 }
 

@@ -24,7 +24,13 @@ A provider with `"api": "codex"` and no `models` takes its models from ChatGPT's
 
 - Models that ChatGPT hides from its model picker are left out.
 - The models keep ChatGPT's priority order. `SuggestedDefault` names the first model of the cached list; without a usable cached list, that provider suggests none.
-- `contextWindow` is the model's context window.
+- `contextWindow` is the model's default context window. The models named in the provider's `maxContext` get the list's larger `max_context_window` instead. `maxContext` defaults to `["gpt-6.1-sol"]`, the only model that OpenAI documents as having no long-context surcharge on a subscription. The list itself says nothing about cost. Add a model when OpenAI documents the same for it, or set `[]` to keep every default window:
+
+  ```json
+  "chatgpt": { "api": "codex", "maxContext": ["gpt-6.1-sol", "gpt-6.2-sol"] }
+  ```
+
+  A `contextWindow` in `modelOverrides` still wins.
 - `thinking` is those of `low`, `medium`, `high`, and `xhigh` the model supports. A model that supports `low` also gets `minimal`, sent as `low`. ChatGPT's `max` and `ultra` are left out. A model without reasoning levels gets `reasoning: false`.
 - `off` is not offered, because the list doesn't say whether a model accepts the effort `none`. Add it per model with `modelOverrides`:
 

@@ -21,6 +21,7 @@ const maxModelListBytes = 16 << 20
 type codexModel struct {
 	Slug            string       `json:"slug"`
 	ContextWindow   float64      `json:"context_window"`
+	MaxContext      float64      `json:"max_context_window"`
 	Levels          []codexLevel `json:"supported_reasoning_levels"`
 	Visibility      string       `json:"visibility"`
 	Priority        *float64     `json:"priority"`
@@ -44,8 +45,9 @@ func (m codexModel) rank() float64 {
 var codexLevels = []string{"low", "medium", "high", "xhigh"}
 
 // codexModels reads the ChatGPT model list, leaving out the models it does
-// not list, in the order of their priority.
-func (c *Client) codexModels(ctx context.Context) (_ []config.ModelInfo, err error) {
+// not list, in the order of their priority. The models in maxContext get
+// their largest context window instead of the default one.
+func (c *Client) codexModels(ctx context.Context, maxContext []string) (_ []config.ModelInfo, err error) {
 	var cred codexCredential
 	var rejected []string
 	defer func() { err = wire.Redact(err, append(rejected, cred.access)...) }()
@@ -89,7 +91,11 @@ func (c *Client) codexModels(ctx context.Context) (_ []config.ModelInfo, err err
 	slices.SortStableFunc(listed, func(a, b codexModel) int { return cmp.Compare(a.rank(), b.rank()) })
 	models := make([]config.ModelInfo, 0, len(listed))
 	for _, m := range listed {
-		models = append(models, m.info())
+		info := m.info()
+		if m.MaxContext > m.ContextWindow && slices.Contains(maxContext, m.Slug) {
+			info.ContextWindow = int(m.MaxContext)
+		}
+		models = append(models, info)
 	}
 	return models, nil
 }

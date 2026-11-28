@@ -43,6 +43,21 @@ type ProviderConfig struct {
 	ReplayReasoningAs string               `json:"replayReasoningAs"` // openai-chat: field for replayed reasoning; "" keeps the arrival field
 	Command           string               `json:"command"`           // claude-code: program to run; default "claude"
 	AllowExtraUsage   bool                 `json:"allowExtraUsage"`   // claude-code: continue when the plan reports extra usage
+	MaxContext        []string             `json:"maxContext"`        // codex: models that get the list's max_context_window; unset means DefaultMaxContext
+}
+
+// DefaultMaxContext names the ChatGPT models whose larger context window
+// costs nothing extra on a subscription. OpenAI documents this for
+// GPT-6.1 Sol only; the model list itself says nothing about cost.
+var DefaultMaxContext = []string{"gpt-6.1-sol"}
+
+// MaxContextModels returns MaxContext, or DefaultMaxContext when it is unset.
+// An empty list in models.json turns the larger window off.
+func (p ProviderConfig) MaxContextModels() []string {
+	if p.MaxContext == nil {
+		return DefaultMaxContext
+	}
+	return p.MaxContext
 }
 
 // NeedsCatalog reports whether the provider's models come from its live model list.
