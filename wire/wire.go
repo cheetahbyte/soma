@@ -8,7 +8,7 @@ import (
 	"github.com/cheetahbyte/soma/config"
 )
 
-const Version = 1
+const Version = 2
 const HeaderProtocol = "Soma-Protocol"
 
 type Request struct {

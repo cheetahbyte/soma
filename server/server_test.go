@@ -224,7 +224,7 @@ func TestWrongTokenIsAuthError(t *testing.T) {
 
 func TestVersionMismatch(t *testing.T) {
 	g := startGateway(t, modelConfig("http://127.0.0.1:1"), server.Options{})
-	for _, version := range []string{"999", "0", ""} {
+	for _, version := range []string{"999", "0", "1", ""} {
 		t.Run(version, func(t *testing.T) {
 			res := rawRequest(t, g, http.MethodPost, "/v1/stream", `{}`, version, token)
 			body, _ := io.ReadAll(res.Body)
