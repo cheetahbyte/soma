@@ -22,6 +22,7 @@ import (
 	"github.com/cheetahbyte/soma/config"
 	"github.com/cheetahbyte/soma/provider"
 	httpwire "github.com/cheetahbyte/soma/provider/wire"
+	"github.com/cheetahbyte/soma/trace"
 	"github.com/cheetahbyte/soma/wire"
 )
 
@@ -196,6 +197,9 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 	}})
 	if err != nil {
 		return soma.Message{}, c.somaError(soma.ErrOther, 0, err.Error())
+	}
+	if tc, ok := trace.ParseTraceparent(req.Traceparent); ok {
+		ctx = trace.WithContext(ctx, tc)
 	}
 	callerCtx := ctx
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
@@ -437,6 +441,9 @@ func (c *client) request(ctx context.Context, method, path string, body []byte) 
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 	req.Header.Set("User-Agent", httpwire.UserAgent())
+	if tp := trace.TraceparentFromContext(ctx); tp != "" {
+		req.Header.Set(wire.HeaderTraceparent, tp)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

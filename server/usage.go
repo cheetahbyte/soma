@@ -254,7 +254,19 @@ func (s *Server) getUsage(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(res)
 }
 
-func usageEntry(upstream, api string, req soma.Request, m soma.Message) wire.UsageEntry {
-	return wire.UsageEntry{Time: time.Now().UTC(), Upstream: upstream, API: api, Model: req.Model,
-		SessionID: req.SessionID, Usage: *m.Usage, StopReason: m.StopReason}
+func usageEntry(upstream, api string, req soma.Request, m soma.Message, traceID, spanID, parentSpanID string, ttftMS, elapsedMS int64) wire.UsageEntry {
+	return wire.UsageEntry{
+		Time:         time.Now().UTC(),
+		Upstream:     upstream,
+		API:          api,
+		Model:        req.Model,
+		SessionID:    req.SessionID,
+		Usage:        *m.Usage,
+		StopReason:   m.StopReason,
+		TraceID:      traceID,
+		SpanID:       spanID,
+		ParentSpanID: parentSpanID,
+		TTFTMS:       ttftMS,
+		ElapsedMS:    elapsedMS,
+	}
 }

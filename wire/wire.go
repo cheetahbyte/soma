@@ -10,6 +10,7 @@ import (
 
 const Version = 2
 const HeaderProtocol = "Soma-Protocol"
+const HeaderTraceparent = "Traceparent"
 
 type Request struct {
 	Model     string         `json:"model"`
@@ -79,14 +80,19 @@ type Upstreams struct {
 }
 
 type UsageEntry struct {
-	Seq        int64           `json:"seq"`
-	Time       time.Time       `json:"time"`
-	Upstream   string          `json:"upstream"`
-	API        string          `json:"api"`
-	Model      string          `json:"model"`
-	SessionID  string          `json:"sessionId"`
-	Usage      soma.Usage      `json:"usage"`
-	StopReason soma.StopReason `json:"stopReason"`
+	Seq          int64           `json:"seq"`
+	Time         time.Time       `json:"time"`
+	Upstream     string          `json:"upstream"`
+	API          string          `json:"api"`
+	Model        string          `json:"model"`
+	SessionID    string          `json:"sessionId"`
+	Usage        soma.Usage      `json:"usage"`
+	StopReason   soma.StopReason `json:"stopReason"`
+	TraceID      string          `json:"traceId,omitempty"`
+	SpanID       string          `json:"spanId,omitempty"`
+	ParentSpanID string          `json:"parentSpanId,omitempty"`
+	TTFTMS       int64           `json:"ttftMs,omitempty"`
+	ElapsedMS    int64           `json:"elapsedMs,omitempty"`
 }
 
 type Usage struct {
