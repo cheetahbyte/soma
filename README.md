@@ -95,7 +95,14 @@ Explicit model prices take precedence over catalog prices. Without usable prices
 
 ### Usage log
 
-The server appends one line to `<root>/usage.jsonl` for each provider call whose reply reports tokens, including aborted calls and replies that never reached the asking side. A line holds `seq`, `time`, `upstream`, `api`, `model`, `sessionId`, `usage`, and `stopReason`, never message content. The file's first line, `{"id":...}`, names the log; a new log gets a new id and starts again at `seq` 1. When the file grows past `Options.UsageLogBytes` (default 16 MiB), the server keeps the newest lines that fit in half of it.
+The server appends one line to `<root>/usage.jsonl` for each provider call whose reply reports tokens, including aborted calls and replies that never reached the asking side. A line holds `seq`, `time`, `upstream`, `api`, `model`, `sessionId`, `usage`, `stopReason`, and (when present) `traceId`, `spanId`, `parentSpanId`, `ttftMs`, and `elapsedMs`, never message content. The file's first line, `{"id":...}`, names the log; a new log gets a new id and starts again at `seq` 1. When the file grows past `Options.UsageLogBytes` (default 16 MiB), the server keeps the newest lines that fit in half of it.
+
+### Tracing
+
+`soma/trace` provides zero-dependency W3C Trace Context propagation and opt-in OTLP/HTTP JSON export:
+
+- `client` forwards `Request.Traceparent` (or `trace.Context` on `ctx`) as the W3C `Traceparent` HTTP header.
+- `server` extracts `Traceparent`, parents its `soma.stream` span under it, records `traceId`, `spanId`, `parentSpanId`, `ttftMs`, and `elapsedMs` in `usage.jsonl`, and flushes OTLP spans when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`OTEL_EXPORTER_OTLP_HEADERS` and `OTEL_SERVICE_NAME`, default `soma`, are also supported). When no endpoint is set, no spans are buffered and no network requests are sent.
 
 `GET /v1/upstreams` returns `{"upstreams": [...]}` with the sorted names of all configured upstreams on the server (excluding `soma` entries).
 

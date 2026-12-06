@@ -14,14 +14,15 @@ type ToolSpec struct {
 }
 
 type Request struct {
-	Model     string
-	System    string
-	Messages  []Message
-	Tools     []ToolSpec
-	Thinking  string // "off", "minimal", "low", "medium", "high", "xhigh"
-	SessionID string
-	Epoch     string // id of the log's latest compaction entry; "" when none
-	LoadBlob  func(name string) ([]byte, error)
+	Model       string
+	System      string
+	Messages    []Message
+	Tools       []ToolSpec
+	Thinking    string // "off", "minimal", "low", "medium", "high", "xhigh"
+	SessionID   string
+	Epoch       string // id of the log's latest compaction entry; "" when none
+	Traceparent string // optional W3C traceparent header value ("00-<traceId>-<spanId>-01")
+	LoadBlob    func(name string) ([]byte, error)
 }
 
 type DeltaKind string

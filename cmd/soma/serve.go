@@ -12,7 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cheetahbyte/soma"
 	"github.com/cheetahbyte/soma/server"
+	"github.com/cheetahbyte/soma/trace"
 )
 
 const httpShutdownLimit = 10 * time.Second
@@ -38,6 +40,7 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
+	trace.InitFromEnv(soma.Version)
 	s, err := server.New(server.Options{Root: dir, Token: token})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
@@ -90,6 +93,7 @@ func serveCommand(args []string) int {
 	if err := <-httpDone; err != nil {
 		hs.Close()
 	}
+	_ = trace.Wait(httpCtx)
 	if tailnet != nil {
 		tailnet.Close()
 	}

@@ -24,6 +24,7 @@ import (
 	_ "github.com/cheetahbyte/soma/provider/chat"
 	"github.com/cheetahbyte/soma/provider/claudecode"
 	_ "github.com/cheetahbyte/soma/provider/openai"
+	"github.com/cheetahbyte/soma/trace"
 	"github.com/cheetahbyte/soma/wire"
 )
 
@@ -35,6 +36,7 @@ type Options struct {
 	BlobCacheBytes     int64
 	ArtifactCacheBytes int64
 	UsageLogBytes      int64
+	Exporter           trace.Exporter // nil falls back to trace.DefaultExporter()
 }
 
 type Server struct {
@@ -283,6 +285,26 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	stream := hex.EncodeToString(id[:])
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	if tc, ok := trace.ParseTraceparent(r.Header.Get(wire.HeaderTraceparent)); ok {
+		ctx = trace.WithContext(ctx, tc)
+	}
+	exp := s.o.Exporter
+	if exp == nil {
+		exp = trace.DefaultExporter()
+	}
+	rec := trace.NewRecorder(ctx, exp)
+	spanAttrs := []trace.Attr{
+		trace.String(trace.AttrGenAIOperation, "chat"),
+		trace.String(trace.AttrSomaUpstream, body.Upstream),
+		trace.String(trace.AttrSomaAPI, pc.API),
+		trace.String(trace.AttrGenAIRequestModel, req.Model),
+		trace.String(trace.AttrSomaSessionID, req.SessionID),
+	}
+	if req.Thinking != "" {
+		spanAttrs = append(spanAttrs, trace.String(trace.AttrSomaThinking, req.Thinking))
+	}
+	ctx, span := rec.Start(ctx, "soma.stream", trace.KindServer, spanAttrs...)
+	req.Traceparent = span.Context().Traceparent()
 	l := &live{cancel: cancel}
 	s.mu.Lock()
 	s.streams[stream] = l
@@ -322,11 +344,41 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			case <-quit:
 			}
 		}
-		m, err := p.Stream(ctx, req, func(d soma.Delta) { send(wire.Line{Delta: &wire.Delta{Kind: string(d.Kind), Text: d.Text}}) })
+		began := time.Now()
+		var ttftMS int64
+		gotFirst := false
+		m, err := p.Stream(ctx, req, func(d soma.Delta) {
+			if !gotFirst && d.Kind != soma.DeltaNotice {
+				gotFirst = true
+				ttftMS = time.Since(began).Milliseconds()
+			}
+			send(wire.Line{Delta: &wire.Delta{Kind: string(d.Kind), Text: d.Text}})
+		})
+		elapsedMS := time.Since(began).Milliseconds()
 		streamErr = err
 		if hasTokens(m.Usage) {
-			s.usage.record(usageEntry(body.Upstream, pc.API, req, m))
+			s.usage.record(usageEntry(body.Upstream, pc.API, req, m, span.TraceID, span.SpanID, span.ParentSpanID, ttftMS, elapsedMS))
 		}
+		var endAttrs []trace.Attr
+		if gotFirst {
+			endAttrs = append(endAttrs, trace.Int64(trace.AttrSomaTTFTMS, ttftMS))
+		}
+		if m.StopReason != "" {
+			endAttrs = append(endAttrs, trace.String(trace.AttrGenAIFinishReason, string(m.StopReason)))
+		}
+		if u := m.Usage; u != nil {
+			endAttrs = append(endAttrs,
+				trace.Int(trace.AttrGenAIInputTokens, u.Input),
+				trace.Int(trace.AttrGenAIOutputTokens, u.Output),
+				trace.Int(trace.AttrGenAICacheReadTokens, u.CacheRead),
+				trace.Int(trace.AttrGenAICacheCreationTokens, u.CacheWrite),
+			)
+			if u.Cost > 0 {
+				endAttrs = append(endAttrs, trace.Float64(trace.AttrSomaCostUSD, u.Cost))
+			}
+		}
+		rec.End(span, err, endAttrs...)
+		rec.Flush()
 		send(wire.Line{Done: true, Message: &m, Error: encodeError(err, true)})
 	}()
 	delivered := false
