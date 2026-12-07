@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,15 +20,24 @@ import (
 
 const httpShutdownLimit = 10 * time.Second
 
+func envBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
 func serveCommand(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:7662", "address to serve on")
 	hostname := fs.String("hostname", "soma", "host name on the tailnet")
+	multiFlag := fs.Bool("multi-user", envBool("SOMA_MULTI_USER"), "run in multi-user mode even before users.json exists")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>]")
+		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>] [--multi-user]")
 		return 2
 	}
 	dir, err := root()
@@ -36,13 +46,13 @@ func serveCommand(args []string) int {
 		return 1
 	}
 	token := os.Getenv("SOMA_TOKEN")
-	multi := server.HasUsersFile(dir)
+	multi := *multiFlag || server.HasUsersFile(dir)
 	if multi && token != "" {
-		fmt.Fprintln(os.Stderr, "soma: both users.json and SOMA_TOKEN are set; unset SOMA_TOKEN for multi-user mode or remove users.json for single-user mode")
+		fmt.Fprintln(os.Stderr, "soma: multi-user mode and SOMA_TOKEN are both active; unset SOMA_TOKEN for multi-user mode or disable multi-user mode for single-user")
 		return 2
 	}
 	if !multi && token == "" {
-		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set (or add users with \"soma user add <name>\")")
+		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set (or set SOMA_MULTI_USER=1 / add users with \"soma user add <name>\")")
 		return 2
 	}
 	trace.InitFromEnv(soma.Version)

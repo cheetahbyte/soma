@@ -118,7 +118,7 @@ go build ./cmd/soma
 
 Commands:
 
-- `soma serve [--listen <addr>] [--hostname <name>]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). In single-user mode it requires `SOMA_TOKEN`; in multi-user mode (when `<root>/users.json` exists) it authenticates each user by their own token and refuses to start if `SOMA_TOKEN` is also set. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
+- `soma serve [--listen <addr>] [--hostname <name>] [--multi-user]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). In single-user mode it requires `SOMA_TOKEN`; in multi-user mode (when `<root>/users.json` exists or `--multi-user` / `SOMA_MULTI_USER=1` is set) it authenticates each user by their own token and refuses to start if `SOMA_TOKEN` is also set. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
 - `soma user add <name> | list | rotate-token <name> | remove [--purge] <name>` manages users in `<root>/users.json` for multi-user mode. Each user gets an isolated root under `<root>/users/<name>` (with per-user `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`) while inheriting provider definitions from `<root>/models.json`.
 - `soma login [--user <name>] codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the root (or the user's root), then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
 - `soma login [--user <name>] melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
@@ -128,7 +128,8 @@ Commands:
 Environment:
 
 - `SOMA_HOME`: the root holding `models.json`, `auth.json`, the caches, and the usage log `usage.jsonl`. Defaults to `~/.soma`.
-- `SOMA_TOKEN`: the bearer token every request must carry.
+- `SOMA_TOKEN`: the bearer token every request must carry in single-user mode.
+- `SOMA_MULTI_USER`: set to `1` (or `true`) to start `soma serve` in multi-user mode even before `users.json` exists.
 - `TS_AUTHKEY`: optional Tailscale auth key.
 
 ## Checks

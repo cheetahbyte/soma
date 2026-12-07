@@ -13,10 +13,19 @@ func TestUserAndLoginCLI(t *testing.T) {
 	t.Setenv("SOMA_HOME", dir)
 	t.Setenv("SOMA_TOKEN", "")
 
-	// serveCommand refuses when neither SOMA_TOKEN nor users.json exists.
+	// serveCommand refuses when neither SOMA_TOKEN nor users.json nor SOMA_MULTI_USER exists.
 	if code := serveCommand(nil); code != 2 {
 		t.Fatalf("serveCommand without token or users.json = %d, want 2", code)
 	}
+
+	// serveCommand refuses when both SOMA_MULTI_USER=1 and SOMA_TOKEN are set.
+	t.Setenv("SOMA_MULTI_USER", "1")
+	t.Setenv("SOMA_TOKEN", "conflict-token")
+	if code := serveCommand(nil); code != 2 {
+		t.Fatalf("serveCommand with SOMA_MULTI_USER=1 and SOMA_TOKEN = %d, want 2", code)
+	}
+	t.Setenv("SOMA_MULTI_USER", "")
+	t.Setenv("SOMA_TOKEN", "")
 
 	// Add user via CLI.
 	if code := userCommand([]string{"add", "alice"}); code != 0 {
