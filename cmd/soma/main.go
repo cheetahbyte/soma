@@ -14,7 +14,7 @@ var version = "dev"
 const usage = `usage: soma <command>
 commands:
   serve [--listen <addr>] [--hostname <name>] [--multi-user]
-  user add <name> | list | rotate-token <name> | remove [--purge] <name>
+  user add <name> | list | rotate-token <name> | passwd [--password-stdin] <name> | tokens <name> | revoke <name> <token-id> | remove [--purge] <name>
   login [--user <name>] codex | melious --stdin | claude
   version`
 

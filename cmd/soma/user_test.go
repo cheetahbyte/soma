@@ -54,13 +54,53 @@ func TestUserAndLoginCLI(t *testing.T) {
 		t.Fatalf("loginDirs(alice) = (%q, %q, %d)", base, target, code)
 	}
 
-	// List, rotate, remove --purge.
+	// List, rotate, passwd, tokens, revoke, remove --purge.
 	if code := userCommand([]string{"list"}); code != 0 {
 		t.Fatalf("userCommand(list) = %d, want 0", code)
 	}
 	if code := userCommand([]string{"rotate-token", "alice"}); code != 0 {
 		t.Fatalf("userCommand(rotate-token alice) = %d, want 0", code)
 	}
+
+	// Set password via --password-stdin.
+	oldStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.WriteString("my-test-password\n")
+	w.Close()
+	os.Stdin = r
+	code = userCommand([]string{"passwd", "--password-stdin", "alice"})
+	os.Stdin = oldStdin
+	r.Close()
+	if code != 0 {
+		t.Fatalf("userCommand(passwd --password-stdin alice) = %d, want 0", code)
+	}
+	store, err := server.LoadUsers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !server.VerifyPassword(store.Users["alice"].PasswordHash, "my-test-password") {
+		t.Fatal("password hash did not verify after soma user passwd")
+	}
+
+	// Mint a token, list via CLI, revoke via CLI.
+	ct, _, err := server.MintToken(server.UserDir(dir, "alice"), "axon", "test-laptop", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := userCommand([]string{"tokens", "alice"}); code != 0 {
+		t.Fatalf("userCommand(tokens alice) = %d, want 0", code)
+	}
+	if code := userCommand([]string{"revoke", "alice", ct.ID}); code != 0 {
+		t.Fatalf("userCommand(revoke alice %s) = %d, want 0", ct.ID, code)
+	}
+	toks, err := server.ListTokens(server.UserDir(dir, "alice"))
+	if err != nil || len(toks) != 1 || toks[0].RevokedAt == nil {
+		t.Fatalf("tokens after CLI revoke = %+v, %v", toks, err)
+	}
+
 	if code := userCommand([]string{"remove", "alice", "--purge"}); code != 0 {
 		t.Fatalf("userCommand(remove alice --purge) = %d, want 0", code)
 	}

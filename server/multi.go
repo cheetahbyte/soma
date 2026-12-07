@@ -30,7 +30,9 @@ type MultiOptions struct {
 
 // Multi routes authenticated HTTP requests to per-user *Server instances.
 type Multi struct {
-	o MultiOptions
+	o      MultiOptions
+	tokens *tokenCache
+	oauth  *oauthHandler
 
 	loadMu sync.Mutex
 	stamp  fileStamp
@@ -53,13 +55,35 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Multi{
+	m := &Multi{
 		o:       o,
+		tokens:  newTokenCache(),
 		stamp:   st,
 		users:   store.Users,
 		servers: map[string]*Server{},
 		done:    make(chan struct{}),
-	}, nil
+	}
+	m.oauth = newOAuthHandler(oauthBackend{
+		multiUser: true,
+		verify: func(username, secret string) (string, string, bool, error) {
+			if !ValidUsername(username) || secret == "" {
+				return "", "", false, nil
+			}
+			users, err := m.loadUsers()
+			if err != nil {
+				return "", "", false, err
+			}
+			rec, ok := users[username]
+			if !ok {
+				return "", "", false, nil
+			}
+			if !VerifyUserCredentials(rec, secret) {
+				return "", "", false, nil
+			}
+			return username, UserDir(m.o.Root, username), true, nil
+		},
+	})
+	return m, nil
 }
 
 func (m *Multi) Handler() http.Handler { return http.HandlerFunc(m.handle) }
@@ -78,6 +102,11 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	defer m.wg.Done()
 
+	if strings.HasPrefix(r.URL.Path, "/oauth/") {
+		m.oauth.ServeHTTP(w, r)
+		return
+	}
+
 	users, err := m.loadUsers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, false, fmt.Errorf("soma: reading users.json: %w", err))
@@ -89,10 +118,26 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	want := []byte(HashToken(tok))
+	now := time.Now()
 	matched := ""
+	var identity authIdentity
 	for name, rec := range users {
 		if rec.TokenHash != "" && subtle.ConstantTimeCompare([]byte(rec.TokenHash), want) == 1 {
 			matched = name
+			identity = authIdentity{User: name, Client: "root"}
+		}
+		toks, err := m.tokens.load(UserDir(m.o.Root, name))
+		if err != nil {
+			continue
+		}
+		for _, ct := range toks {
+			if !ct.Active(now) || ct.TokenHash == "" {
+				continue
+			}
+			if subtle.ConstantTimeCompare([]byte(ct.TokenHash), want) == 1 {
+				matched = name
+				identity = authIdentity{User: name, Client: ct.Client, TokenID: ct.ID}
+			}
 		}
 	}
 	if matched == "" {
@@ -105,7 +150,7 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, false, err)
 		return
 	}
-	srv.handle(w, r)
+	srv.handle(w, r.WithContext(withAuthIdentity(r.Context(), identity)))
 }
 
 func (m *Multi) loadUsers() (map[string]UserRecord, error) {
@@ -129,6 +174,7 @@ func (m *Multi) evictRemoved(current map[string]UserRecord) {
 	for name, srv := range m.servers {
 		if _, ok := current[name]; !ok {
 			delete(m.servers, name)
+			m.tokens.evict(UserDir(m.o.Root, name))
 			removed = append(removed, srv)
 		}
 	}
