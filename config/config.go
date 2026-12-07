@@ -65,19 +65,59 @@ func (p ProviderConfig) NeedsCatalog() bool {
 	return (p.API == "openai-chat" || p.API == "soma" || p.API == "codex") && len(p.Models) == 0
 }
 
-type Config struct {
-	Root      string
-	ClaudeDir string
-	Providers map[string]ProviderConfig
+type LoadOptions struct {
+	Root                string
+	BaseModelsRoot      string
+	ModelsDevRoot       string
+	DisallowUserEnvKeys bool
+}
 
-	suggestedDefault string
+type Config struct {
+	Root            string
+	ClaudeDir       string
+	ClaudeConfigDir string
+	ModelsDevRoot   string
+	Providers       map[string]ProviderConfig
+
+	suggestedDefault    string
+	disallowUserEnvKeys bool
+	userProviders       map[string]bool
 
 	mu  sync.Mutex
 	mdc map[string]*ModelsDevCache // by models.dev provider id; nil value: no cache file
 }
 
+func (c *Config) modelsDevRoot() string {
+	if c.ModelsDevRoot != "" {
+		return c.ModelsDevRoot
+	}
+	return c.Root
+}
+
 func Load(root string) (*Config, error) {
-	c := &Config{Root: root, Providers: map[string]ProviderConfig{}}
+	return LoadWithOptions(LoadOptions{Root: root})
+}
+
+func LoadWithOptions(o LoadOptions) (*Config, error) {
+	c := &Config{
+		Root:                o.Root,
+		ModelsDevRoot:       o.ModelsDevRoot,
+		Providers:           map[string]ProviderConfig{},
+		disallowUserEnvKeys: o.DisallowUserEnvKeys,
+		userProviders:       map[string]bool{},
+	}
+	if o.BaseModelsRoot != "" && o.BaseModelsRoot != o.Root {
+		var base struct {
+			Providers map[string]ProviderConfig `json:"providers"`
+		}
+		if err := readJSON(filepath.Join(o.BaseModelsRoot, "models.json"), &base); err != nil {
+			return nil, err
+		}
+		for name, p := range base.Providers {
+			p.Name = name
+			c.Providers[name] = p
+		}
+	}
 	var models struct {
 		Providers map[string]ProviderConfig `json:"providers"`
 	}
@@ -87,6 +127,7 @@ func Load(root string) (*Config, error) {
 	for name, p := range models.Providers {
 		p.Name = name
 		c.Providers[name] = p
+		c.userProviders[name] = true
 	}
 	c.suggestedDefault = c.subscriptionDefaults()
 	return c, nil
@@ -191,6 +232,9 @@ func (c *Config) ModelRefs() []string {
 
 func (c *Config) Key(p ProviderConfig) (string, error) {
 	if env, ok := strings.CutPrefix(p.APIKey, "$"); ok {
+		if c.disallowUserEnvKeys && c.userProviders[p.Name] {
+			return "", fmt.Errorf("provider %q: environment variable API keys are not allowed in user models.json", p.Name)
+		}
 		if v := os.Getenv(env); v != "" {
 			return v, nil
 		}

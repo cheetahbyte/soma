@@ -38,6 +38,7 @@ const (
 	AttrSomaUpstream  = "soma.upstream"
 	AttrSomaAPI       = "soma.api"
 	AttrSomaSessionID = "soma.session.id"
+	AttrSomaUser      = "soma.user"
 	AttrSomaThinking  = "soma.request.thinking"
 	AttrSomaTTFTMS    = "soma.ttft_ms"
 	AttrSomaCostUSD   = "soma.usage.cost_usd"

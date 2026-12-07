@@ -30,18 +30,31 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>]")
 		return 2
 	}
-	token := os.Getenv("SOMA_TOKEN")
-	if token == "" {
-		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set")
-		return 2
-	}
 	dir, err := root()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
+	token := os.Getenv("SOMA_TOKEN")
+	multi := server.HasUsersFile(dir)
+	if multi && token != "" {
+		fmt.Fprintln(os.Stderr, "soma: both users.json and SOMA_TOKEN are set; unset SOMA_TOKEN for multi-user mode or remove users.json for single-user mode")
+		return 2
+	}
+	if !multi && token == "" {
+		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set (or add users with \"soma user add <name>\")")
+		return 2
+	}
 	trace.InitFromEnv(soma.Version)
-	s, err := server.New(server.Options{Root: dir, Token: token})
+	var s interface {
+		Handler() http.Handler
+		Shutdown(context.Context) error
+	}
+	if multi {
+		s, err = server.NewMulti(server.MultiOptions{Root: dir})
+	} else {
+		s, err = server.New(server.Options{Root: dir, Token: token})
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1

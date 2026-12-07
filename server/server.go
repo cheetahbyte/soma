@@ -29,14 +29,21 @@ import (
 )
 
 type Options struct {
-	Root               string
-	Token              string
-	KeepAlive          time.Duration
-	Grace              time.Duration
-	BlobCacheBytes     int64
-	ArtifactCacheBytes int64
-	UsageLogBytes      int64
-	Exporter           trace.Exporter // nil falls back to trace.DefaultExporter()
+	Root                string
+	BaseModelsRoot      string
+	ModelsDevRoot       string
+	ClaudeConfigDir     string
+	DisallowUserEnvKeys bool
+	User                string
+	Token               string
+	KeepAlive           time.Duration
+	Grace               time.Duration
+	BlobCacheBytes      int64
+	ArtifactCacheBytes  int64
+	UsageLogBytes       int64
+	Exporter            trace.Exporter // nil falls back to trace.DefaultExporter()
+
+	skipTokenCheck bool
 }
 
 type Server struct {
@@ -62,35 +69,52 @@ type Server struct {
 	wg        sync.WaitGroup
 }
 
-// stamp identifies the versions of models.json and auth.json a configuration
-// was loaded from; a missing file has the zero value.
-type stamp [2]struct {
+// stamp identifies the versions of models.json, auth.json, and any shared
+// base models.json a configuration was loaded from; a missing file has the
+// zero value.
+type stamp [3]fileStamp
+
+type fileStamp struct {
 	exists bool
 	mod    int64
 	size   int64
 }
 
-func readStamp(root string) stamp {
-	var st stamp
-	for i, name := range []string{"models.json", "auth.json"} {
-		if fi, err := os.Stat(filepath.Join(root, name)); err == nil {
-			st[i].exists, st[i].mod, st[i].size = true, fi.ModTime().UnixNano(), fi.Size()
-		}
+func statFile(path string) fileStamp {
+	var st fileStamp
+	if fi, err := os.Stat(path); err == nil {
+		st.exists, st.mod, st.size = true, fi.ModTime().UnixNano(), fi.Size()
 	}
 	return st
 }
 
-func load(root string) (*config.Config, error) {
-	cfg, err := config.Load(root)
+func readStamp(root, baseModelsRoot string) stamp {
+	var st stamp
+	st[0] = statFile(filepath.Join(root, "models.json"))
+	st[1] = statFile(filepath.Join(root, "auth.json"))
+	if baseModelsRoot != "" && baseModelsRoot != root {
+		st[2] = statFile(filepath.Join(baseModelsRoot, "models.json"))
+	}
+	return st
+}
+
+func load(o Options) (*config.Config, error) {
+	cfg, err := config.LoadWithOptions(config.LoadOptions{
+		Root:                o.Root,
+		BaseModelsRoot:      o.BaseModelsRoot,
+		ModelsDevRoot:       o.ModelsDevRoot,
+		DisallowUserEnvKeys: o.DisallowUserEnvKeys,
+	})
 	if err != nil {
 		return nil, err
 	}
-	cfg.ClaudeDir = filepath.Join(root, "claude-work")
+	cfg.ClaudeDir = filepath.Join(o.Root, "claude-work")
+	cfg.ClaudeConfigDir = o.ClaudeConfigDir
 	return cfg, nil
 }
 
 func New(o Options) (*Server, error) {
-	if o.Token == "" {
+	if !o.skipTokenCheck && o.Token == "" {
 		return nil, errors.New("soma: token is not set")
 	}
 	if o.Root == "" {
@@ -108,8 +132,8 @@ func New(o Options) (*Server, error) {
 	if o.UsageLogBytes <= 0 {
 		o.UsageLogBytes = 16 << 20
 	}
-	st := readStamp(o.Root)
-	cfg, err := load(o.Root)
+	st := readStamp(o.Root, o.BaseModelsRoot)
+	cfg, err := load(o)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +164,7 @@ func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.handle) }
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 	w.Header().Set("Cache-Control", "no-store")
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.o.Token)) != 1 {
+	if !s.o.skipTokenCheck && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.o.Token)) != 1 {
 		writeError(w, http.StatusUnauthorized, false, errors.New("soma: invalid server token"))
 		return
 	}
@@ -175,9 +199,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 func (s *Server) config() (*config.Config, error) {
 	s.loadMu.Lock()
 	defer s.loadMu.Unlock()
-	st := readStamp(s.o.Root)
+	st := readStamp(s.o.Root, s.o.BaseModelsRoot)
 	if st != s.stamp {
-		cfg, err := load(s.o.Root)
+		cfg, err := load(s.o)
 		if err != nil {
 			return nil, err
 		}
@@ -299,6 +323,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		trace.String(trace.AttrSomaAPI, pc.API),
 		trace.String(trace.AttrGenAIRequestModel, req.Model),
 		trace.String(trace.AttrSomaSessionID, req.SessionID),
+	}
+	if s.o.User != "" {
+		spanAttrs = append(spanAttrs, trace.String(trace.AttrSomaUser, s.o.User))
 	}
 	if req.Thinking != "" {
 		spanAttrs = append(spanAttrs, trace.String(trace.AttrSomaThinking, req.Thinking))

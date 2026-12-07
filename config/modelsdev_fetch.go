@@ -58,7 +58,7 @@ func FetchModelsDev(cfg *Config, id string, limit time.Duration) error {
 	} else {
 		next.Attempted = now
 	}
-	if serr := SaveModelsDev(cfg.Root, id, next); serr != nil && err == nil {
+	if serr := SaveModelsDev(cfg.modelsDevRoot(), id, next); serr != nil && err == nil {
 		err = serr
 	}
 	cfg.SetModelsDev(id, &next)

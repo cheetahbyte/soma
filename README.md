@@ -118,9 +118,11 @@ go build ./cmd/soma
 
 Commands:
 
-- `soma serve [--listen <addr>] [--hostname <name>]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). It refuses to start, with exit status 2, when `SOMA_TOKEN` is not set. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
-- `soma login codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the root, then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
-- `soma login melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
+- `soma serve [--listen <addr>] [--hostname <name>]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). In single-user mode it requires `SOMA_TOKEN`; in multi-user mode (when `<root>/users.json` exists) it authenticates each user by their own token and refuses to start if `SOMA_TOKEN` is also set. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
+- `soma user add <name> | list | rotate-token <name> | remove [--purge] <name>` manages users in `<root>/users.json` for multi-user mode. Each user gets an isolated root under `<root>/users/<name>` (with per-user `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`) while inheriting provider definitions from `<root>/models.json`.
+- `soma login [--user <name>] codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the root (or the user's root), then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
+- `soma login [--user <name>] melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
+- `soma login [--user <name>] claude` runs `claude auth login` (with `CLAUDE_CONFIG_DIR` isolated to `<root>/users/<name>/claude-config` when `--user` is given).
 - `soma version` prints the version.
 
 Environment:
@@ -137,4 +139,4 @@ Go 1.27 or later is required; `cmd/soma` needs Go 1.27.4 or later, the version `
 ./scripts/check.sh
 ```
 
-See the [design](docs/designs/soma.md) and [implementation plan](docs/plans/2026-11-16-soma.md) for the server and axon integration work.
+See the [design](docs/designs/soma.md), [multi-user design](docs/designs/multi-user.md), and [implementation plan](docs/plans/2026-11-16-soma.md) for the server and axon integration work.

@@ -121,11 +121,18 @@ func toolNames(specs []soma.ToolSpec) []string {
 }
 
 // spawn starts claude for req in dir, or in the current directory when dir
-// is empty. Without oneShot it also starts the tool server the process is
-// configured with; the secret is passed in the environment only.
-func spawn(command, dir string, req soma.Request, resume string, oneShot bool, price func(id string) config.ModelInfo) (*proc, error) {
+// is empty. When configDir is non-empty, CLAUDE_CONFIG_DIR is set to it so
+// each user keeps isolated Claude credentials and sessions. Without oneShot
+// it also starts the tool server the process is configured with; the secret
+// is passed in the environment only.
+func spawn(command, dir, configDir string, req soma.Request, resume string, oneShot bool, price func(id string) config.ModelInfo) (*proc, error) {
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if configDir != "" {
+		if err := os.MkdirAll(configDir, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -147,7 +154,10 @@ func spawn(command, dir string, req soma.Request, resume string, oneShot bool, p
 		args = append(args, "--effort", pr.effort)
 	}
 	args = append(args, "--system-prompt", req.System, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt-snapshot", "off")
-	env := append(childEnv(), "DISABLE_AUTO_COMPACT=1")
+	env := append(childEnv(configDir != ""), "DISABLE_AUTO_COMPACT=1")
+	if configDir != "" {
+		env = append(env, "CLAUDE_CONFIG_DIR="+configDir)
+	}
 	if oneShot {
 		args = append(args, "--no-session-persistence")
 	} else {
@@ -285,10 +295,13 @@ func waitFor(ch <-chan struct{}, d time.Duration) bool {
 // StripEnv prevents API-key billing and nested Claude Code detection.
 var StripEnv = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
 
-func childEnv() []string {
+func childEnv(stripConfigDir bool) []string {
 	var out []string
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
+		if stripConfigDir && name == "CLAUDE_CONFIG_DIR" {
+			continue
+		}
 		if !slices.Contains(StripEnv, name) {
 			out = append(out, kv)
 		}

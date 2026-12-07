@@ -96,7 +96,7 @@ func (c *Config) ModelsDev(id string) *ModelsDevCache {
 	if md, ok := c.mdc[id]; ok {
 		return md
 	}
-	md := LoadModelsDev(c.Root, id)
+	md := LoadModelsDev(c.modelsDevRoot(), id)
 	c.setModelsDev(id, md)
 	return md
 }
