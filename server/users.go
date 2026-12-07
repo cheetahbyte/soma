@@ -1,8 +1,10 @@
 package server
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,16 +13,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
-const UsersFileName = "users.json"
+const (
+	UsersFileName      = "users.json"
+	passwordIterations = 210000
+	passwordSaltBytes  = 16
+	passwordKeyBytes   = 32
+	passwordHashPrefix = "pbkdf2-sha256:"
+)
 
 // UserRecord is one entry in users.json.
 type UserRecord struct {
-	TokenHash string    `json:"tokenHash"`
-	Created   time.Time `json:"created"`
+	TokenHash    string    `json:"tokenHash"`
+	PasswordHash string    `json:"passwordHash,omitempty"`
+	Created      time.Time `json:"created"`
 }
 
 // UserStore is the on-disk schema of <SOMA_HOME>/users.json.
@@ -77,6 +88,96 @@ func GenerateToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+// HashPassword derives a salted PBKDF2-HMAC-SHA256 hash string for password.
+func HashPassword(password string) (string, error) {
+	if password == "" {
+		return "", errors.New("soma: password must not be empty")
+	}
+	salt := make([]byte, passwordSaltBytes)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	dk, err := pbkdf2.Key(sha256.New, password, salt, passwordIterations, passwordKeyBytes)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s%d$%s$%s", passwordHashPrefix, passwordIterations, hex.EncodeToString(salt), hex.EncodeToString(dk)), nil
+}
+
+// VerifyPassword checks password against a stored HashPassword value in constant time.
+func VerifyPassword(storedHash, password string) bool {
+	if storedHash == "" || password == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(storedHash, passwordHashPrefix)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "$")
+	if len(parts) != 3 {
+		return false
+	}
+	iter, err := strconv.Atoi(parts[0])
+	if err != nil || iter <= 0 {
+		return false
+	}
+	salt, err := hex.DecodeString(parts[1])
+	if err != nil || len(salt) == 0 {
+		return false
+	}
+	want, err := hex.DecodeString(parts[2])
+	if err != nil || len(want) == 0 {
+		return false
+	}
+	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(want))
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// VerifyUserCredentials reports whether secret matches either rec's root token
+// hash or (when set) rec's password hash.
+func VerifyUserCredentials(rec UserRecord, secret string) bool {
+	if secret == "" {
+		return false
+	}
+	if rec.TokenHash != "" && subtle.ConstantTimeCompare([]byte(rec.TokenHash), []byte(HashToken(secret))) == 1 {
+		return true
+	}
+	if rec.PasswordHash != "" && VerifyPassword(rec.PasswordHash, secret) {
+		return true
+	}
+	return false
+}
+
+// SetUserPassword updates name's passwordHash in users.json.
+func SetUserPassword(root, name, password string) error {
+	if !ValidUsername(name) {
+		return fmt.Errorf("soma: invalid username %q", name)
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	unlock, err := lockUsers(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadUsers(root)
+	if err != nil {
+		return err
+	}
+	rec, exists := store.Users[name]
+	if !exists {
+		return fmt.Errorf("soma: user %q does not exist", name)
+	}
+	rec.PasswordHash = hash
+	store.Users[name] = rec
+	return writeUsersLocked(root, store)
 }
 
 // LoadUsers reads <root>/users.json. A missing file returns an empty store.

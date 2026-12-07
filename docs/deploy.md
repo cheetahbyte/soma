@@ -95,59 +95,27 @@ A server without a `models.json` offers `chatgpt` once a ChatGPT login exists, `
 
 ## Point axon at the server
 
-Each remote entry in axon's `~/.axon/models.json` uses `"api": "soma"`. `upstream` names the provider on the server and defaults to the entry's name. Set `SOMA_TOKEN` in the environment of the machine that runs axon, to the same value as on the service.
+With an Axon version that supports `axon login`, connect each client once. You don't need a client `models.json`.
 
-### Laptop (tailnet address)
+### Connect a laptop
 
-The server listens on port 80 on the tailnet. Use the tailnet host name, or its MagicDNS name or tailnet IP address. The laptop must be signed in to the same tailnet. **Confirm** the address in the Tailscale admin console.
-
-```json
-{
-  "providers": {
-    "home-chatgpt": {
-      "api": "soma",
-      "baseUrl": "http://soma",
-      "apiKey": "$SOMA_TOKEN",
-      "upstream": "chatgpt"
-    },
-    "home-claude": {
-      "api": "soma",
-      "baseUrl": "http://soma",
-      "apiKey": "$SOMA_TOKEN",
-      "upstream": "claude"
-    }
-  }
-}
-```
-
-Keep the laptop's local providers in the same file under different names, so axon still works when the server is unreachable. Choosing between them is choosing a model.
-
-### Sandbox (private address)
-
-Create the sandbox in the same Railway project with the private network enabled:
+On the server's tailnet, run:
 
 ```sh
-railway sandbox create --private-network
+axon login http://soma
 ```
 
-**Confirm** the flag with `railway sandbox create --help`, and that the sandbox reaches the service.
+Enter the Soma token at the prompt and choose an upstream/model from the server. Use the actual tailnet hostname if it differs from `soma`. For connections outside a trusted private network, use HTTPS.
 
-The server listens on port 7662 on every address, including IPv6. Use the service's private DNS name. **Confirm** the exact name in the Railway dashboard; it is normally `<service-name>.railway.internal`.
+### Connect a sandbox
 
-```json
-{
-  "providers": {
-    "home-chatgpt": {
-      "api": "soma",
-      "baseUrl": "http://<service-name>.railway.internal:7662",
-      "apiKey": "$SOMA_TOKEN",
-      "upstream": "chatgpt"
-    }
-  }
-}
+Enable private networking in the same Railway project. Set `SOMA_TOKEN` through the sandbox's secret configuration. Replace `UPSTREAM/MODEL` with an available model and `SERVICE` with the service's private DNS label:
+
+```sh
+axon login --model UPSTREAM/MODEL http://SERVICE.railway.internal:7662
 ```
 
-The sandbox holds this token and no provider login. Set `SOMA_TOKEN` in the sandbox environment, never in the file.
+The sandbox stores its Soma connection, not the upstream provider's credentials. In an interactive session, run `/model refresh` after changing the catalog on Soma.
 
 ## Hand check
 
