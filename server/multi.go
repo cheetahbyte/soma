@@ -26,6 +26,9 @@ type MultiOptions struct {
 	ArtifactCacheBytes int64
 	UsageLogBytes      int64
 	Exporter           trace.Exporter // nil falls back to trace.DefaultExporter()
+	// BrowserUser is a trusted session lookup; an empty user means no session.
+	BrowserUser     func(*http.Request) (string, error)
+	BrowserLoginURL string
 }
 
 // Multi routes authenticated HTTP requests to per-user *Server instances.
@@ -64,9 +67,11 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		done:    make(chan struct{}),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
-		multiUser: true,
+		multiUser:       true,
+		browserUser:     o.BrowserUser,
+		browserLoginURL: o.BrowserLoginURL,
 		verify: func(username, secret string) (string, string, bool, error) {
-			if !ValidUsername(username) || secret == "" {
+			if !ValidUsername(username) {
 				return "", "", false, nil
 			}
 			users, err := m.loadUsers()
@@ -77,7 +82,8 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 			if !ok {
 				return "", "", false, nil
 			}
-			if !VerifyUserCredentials(rec, secret) {
+			// Empty secrets reach this backend only after trusted browser authentication.
+			if secret != "" && !VerifyUserCredentials(rec, secret) {
 				return "", "", false, nil
 			}
 			return username, UserDir(m.o.Root, username), true, nil

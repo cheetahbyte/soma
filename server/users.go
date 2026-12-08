@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,9 +30,17 @@ const (
 
 // UserRecord is one entry in users.json.
 type UserRecord struct {
-	TokenHash    string    `json:"tokenHash"`
-	PasswordHash string    `json:"passwordHash,omitempty"`
-	Created      time.Time `json:"created"`
+	TokenHash    string        `json:"tokenHash"`
+	PasswordHash string        `json:"passwordHash,omitempty"`
+	Created      time.Time     `json:"created"`
+	OIDC         *OIDCIdentity `json:"oidc,omitempty"`
+}
+
+// OIDCIdentity identifies an external account by its exact issuer and subject.
+type OIDCIdentity struct {
+	Issuer  string `json:"issuer"`
+	Subject string `json:"subject"`
+	ID      string `json:"id"` // Changes on relink to invalidate existing browser sessions.
 }
 
 // UserStore is the on-disk schema of <SOMA_HOME>/users.json.
@@ -178,6 +187,111 @@ func SetUserPassword(root, name, password string) error {
 	rec.PasswordHash = hash
 	store.Users[name] = rec
 	return writeUsersLocked(root, store)
+}
+
+// LinkUserOIDC links an existing account to an explicitly selected OIDC identity.
+// A different existing link must be unlinked before it can be replaced.
+func LinkUserOIDC(root, name, issuer, subject string) error {
+	if !ValidUsername(name) {
+		return fmt.Errorf("soma: invalid username %q", name)
+	}
+	if err := validateOIDCIdentity(issuer, subject); err != nil {
+		return err
+	}
+	unlock, err := lockUsers(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadUsers(root)
+	if err != nil {
+		return err
+	}
+	rec, exists := store.Users[name]
+	if !exists {
+		return fmt.Errorf("soma: user %q does not exist", name)
+	}
+	if rec.OIDC != nil && (rec.OIDC.Issuer != issuer || rec.OIDC.Subject != subject) {
+		return fmt.Errorf("soma: user %q already has an OIDC link; unlink it first", name)
+	}
+	for other, user := range store.Users {
+		if other != name && user.OIDC != nil && user.OIDC.Issuer == issuer && user.OIDC.Subject == subject {
+			return errors.New("soma: OIDC identity is already linked to another user")
+		}
+	}
+	if rec.OIDC == nil || rec.OIDC.ID == "" {
+		id, err := GenerateToken()
+		if err != nil {
+			return err
+		}
+		rec.OIDC = &OIDCIdentity{Issuer: issuer, Subject: subject, ID: id}
+	}
+	store.Users[name] = rec
+	return writeUsersLocked(root, store)
+}
+
+// UnlinkUserOIDC removes only the OIDC link from an existing account.
+func UnlinkUserOIDC(root, name string) error {
+	if !ValidUsername(name) {
+		return fmt.Errorf("soma: invalid username %q", name)
+	}
+	unlock, err := lockUsers(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadUsers(root)
+	if err != nil {
+		return err
+	}
+	rec, exists := store.Users[name]
+	if !exists {
+		return fmt.Errorf("soma: user %q does not exist", name)
+	}
+	rec.OIDC = nil
+	store.Users[name] = rec
+	return writeUsersLocked(root, store)
+}
+
+// FindOIDCUser resolves an explicit link, rejecting unknown or ambiguous identities.
+// Usernames and other claims are never used to infer a link.
+func FindOIDCUser(root, issuer, subject string) (string, error) {
+	if err := validateOIDCIdentity(issuer, subject); err != nil {
+		return "", err
+	}
+	store, err := LoadUsers(root)
+	if err != nil {
+		return "", err
+	}
+	name := ""
+	for candidate, rec := range store.Users {
+		if rec.OIDC == nil || rec.OIDC.Issuer != issuer || rec.OIDC.Subject != subject {
+			continue
+		}
+		if name != "" {
+			return "", errors.New("soma: ambiguous OIDC identity")
+		}
+		name = candidate
+	}
+	if name == "" {
+		return "", errors.New("soma: unknown OIDC identity")
+	}
+	return name, nil
+}
+
+func validateOIDCIdentity(issuer, subject string) error {
+	if subject == "" {
+		return errors.New("soma: OIDC subject must not be empty")
+	}
+	u, err := url.Parse(issuer)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(issuer, "#") {
+		return errors.New("soma: OIDC issuer must be an HTTPS URL without user info, query or fragment")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return errors.New("soma: OIDC issuer must use HTTPS (HTTP is allowed only on localhost)")
+	}
+	return nil
 }
 
 // LoadUsers reads <root>/users.json. A missing file returns an empty store.

@@ -28,8 +28,10 @@ const (
 )
 
 type oauthBackend struct {
-	multiUser bool
-	verify    func(username, secret string) (user string, userRoot string, ok bool, err error)
+	multiUser       bool
+	verify          func(username, secret string) (user string, userRoot string, ok bool, err error)
+	browserUser     func(*http.Request) (string, error)
+	browserLoginURL string
 }
 
 type authCodeEntry struct {
@@ -79,6 +81,60 @@ func newOAuthHandler(backend oauthBackend) *oauthHandler {
 	h.mux.HandleFunc("POST /oauth/device", h.postDevice)
 	h.mux.HandleFunc("POST /oauth/token", h.postToken)
 	return h
+}
+
+// verify gives explicit credentials priority. An empty secret reaches the
+// backend only after a trusted browser identity has been established.
+func (h *oauthHandler) verify(r *http.Request, username, secret string) (string, string, bool, error) {
+	if secret != "" {
+		return h.backend.verify(username, secret)
+	}
+	if h.backend.browserUser == nil {
+		return "", "", false, nil
+	}
+	user, err := h.backend.browserUser(r)
+	if err != nil {
+		return "", "", false, err
+	}
+	if user == "" {
+		return "", "", false, nil
+	}
+	if r.Method == http.MethodPost && r.Header.Get("Origin") != requestScheme(r)+"://"+r.Host {
+		return "", "", false, errors.New("invalid approval origin")
+	}
+	if !ValidUsername(user) {
+		return "", "", false, errors.New("invalid browser identity")
+	}
+	user, root, ok, err := h.backend.verify(user, "")
+	if err == nil && !ok {
+		err = errors.New("invalid browser identity")
+	}
+	return user, root, ok, err
+}
+
+func (h *oauthHandler) loginURL(r *http.Request) string {
+	if h.backend.browserLoginURL == "" {
+		return ""
+	}
+	u, err := url.Parse(h.backend.browserLoginURL)
+	if err != nil {
+		return ""
+	}
+	returnTo := r.URL.RequestURI()
+	if r.Method == http.MethodPost {
+		// Preserve the approval request, never credentials, after a failed POST.
+		params := url.Values{}
+		for _, key := range []string{"response_type", "client_id", "redirect_uri", "code_challenge", "code_challenge_method", "state", "label", "user_code"} {
+			if value := r.Form.Get(key); value != "" {
+				params.Set(key, value)
+			}
+		}
+		returnTo = r.URL.Path + "?" + params.Encode()
+	}
+	q := u.Query()
+	q.Set("return_to", returnTo)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (h *oauthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +252,8 @@ var authorizeTmpl = template.Must(template.New("authorize").Parse(`<!doctype htm
     <input type="hidden" name="code_challenge_method" value="{{.CodeChallengeMethod}}">
     <input type="hidden" name="state" value="{{.State}}">
     <input type="hidden" name="label" value="{{.Label}}">
-    {{if .MultiUser}}
+    {{if .BrowserUser}}
+    {{else if .MultiUser}}
     <label for="username">Username</label>
     <input id="username" name="username" type="text" autocomplete="username" required autofocus>
     <label for="password">Password or Root Token</label>
@@ -205,7 +262,8 @@ var authorizeTmpl = template.Must(template.New("authorize").Parse(`<!doctype htm
     <label for="password">Server Token</label>
     <input id="password" name="password" type="password" required autofocus>
     {{end}}
-    <button type="submit">Approve</button>
+    <button type="submit">Approve{{if .BrowserUser}} as {{.BrowserUser}}{{end}}</button>
+    {{if .LoginURL}}<a href="{{.LoginURL}}">Sign in with SSO</a>{{end}}
   </form>
 </body>
 </html>
@@ -213,8 +271,10 @@ var authorizeTmpl = template.Must(template.New("authorize").Parse(`<!doctype htm
 
 type authorizeView struct {
 	authorizeParams
-	MultiUser bool
-	Error     string
+	MultiUser   bool
+	Error       string
+	BrowserUser string
+	LoginURL    string
 }
 
 func (h *oauthHandler) getAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -232,8 +292,15 @@ func (h *oauthHandler) getAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	user, _, _, err := h.verify(r, "", "")
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = authorizeTmpl.Execute(w, authorizeView{
+		BrowserUser:     user,
+		LoginURL:        h.loginURL(r),
 		authorizeParams: p,
 		MultiUser:       h.backend.multiUser,
 	})
@@ -265,7 +332,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 	if secret == "" {
 		secret = r.FormValue("token")
 	}
-	user, userRoot, ok, err := h.backend.verify(username, secret)
+	user, userRoot, ok, err := h.verify(r, username, secret)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
@@ -277,6 +344,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 			authorizeParams: p,
 			MultiUser:       h.backend.multiUser,
 			Error:           "Invalid credentials.",
+			LoginURL:        h.loginURL(r),
 		})
 		return
 	}
@@ -339,7 +407,8 @@ var deviceTmpl = template.Must(template.New("device").Parse(`<!doctype html>
   <form method="POST" action="/oauth/device">
     <label for="user_code">Device Code</label>
     <input id="user_code" name="user_code" type="text" placeholder="XXXX-XXXX" value="{{.UserCode}}" required autofocus>
-    {{if .MultiUser}}
+    {{if .BrowserUser}}
+    {{else if .MultiUser}}
     <label for="username">Username</label>
     <input id="username" name="username" type="text" autocomplete="username" required>
     <label for="password">Password or Root Token</label>
@@ -348,7 +417,8 @@ var deviceTmpl = template.Must(template.New("device").Parse(`<!doctype html>
     <label for="password">Server Token</label>
     <input id="password" name="password" type="password" required>
     {{end}}
-    <button type="submit">Approve</button>
+    <button type="submit">Approve{{if .BrowserUser}} as {{.BrowserUser}}{{end}}</button>
+    {{if .LoginURL}}<a href="{{.LoginURL}}">Sign in with SSO</a>{{end}}
   </form>
   {{end}}
 </body>
@@ -356,17 +426,26 @@ var deviceTmpl = template.Must(template.New("device").Parse(`<!doctype html>
 `))
 
 type deviceView struct {
-	MultiUser bool
-	UserCode  string
-	Error     string
-	Approved  bool
+	BrowserUser string
+	LoginURL    string
+	MultiUser   bool
+	UserCode    string
+	Error       string
+	Approved    bool
 }
 
 func (h *oauthHandler) getDevice(w http.ResponseWriter, r *http.Request) {
+	user, _, _, err := h.verify(r, "", "")
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = deviceTmpl.Execute(w, deviceView{
-		MultiUser: h.backend.multiUser,
-		UserCode:  strings.TrimSpace(r.URL.Query().Get("user_code")),
+		BrowserUser: user,
+		LoginURL:    h.loginURL(r),
+		MultiUser:   h.backend.multiUser,
+		UserCode:    strings.TrimSpace(r.URL.Query().Get("user_code")),
 	})
 }
 
@@ -442,7 +521,7 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 
 	// Browser/user approval carries user_code; device authorization initiation carries client_id.
 	if strings.TrimSpace(p.UserCode) != "" {
-		h.approveDevice(w, p, isJSON)
+		h.approveDevice(w, r, p, isJSON)
 		return
 	}
 
@@ -506,13 +585,13 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *oauthHandler) approveDevice(w http.ResponseWriter, p devicePostPayload, isJSON bool) {
+func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p devicePostPayload, isJSON bool) {
 	username := strings.TrimSpace(p.Username)
 	secret := p.Password
 	if secret == "" {
 		secret = p.Token
 	}
-	user, userRoot, ok, err := h.backend.verify(username, secret)
+	user, userRoot, ok, err := h.verify(r, username, secret)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
@@ -528,6 +607,7 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, p devicePostPayload,
 			MultiUser: h.backend.multiUser,
 			UserCode:  p.UserCode,
 			Error:     "Invalid credentials.",
+			LoginURL:  h.loginURL(r),
 		})
 		return
 	}
@@ -550,9 +630,11 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, p devicePostPayload,
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
 		_ = deviceTmpl.Execute(w, deviceView{
-			MultiUser: h.backend.multiUser,
-			UserCode:  p.UserCode,
-			Error:     "Invalid or expired device code.",
+			MultiUser:   h.backend.multiUser,
+			UserCode:    p.UserCode,
+			Error:       "Invalid or expired device code.",
+			LoginURL:    h.loginURL(r),
+			BrowserUser: user,
 		})
 		return
 	}

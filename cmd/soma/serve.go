@@ -55,13 +55,27 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set (or set SOMA_MULTI_USER=1 / add users with \"soma user add <name>\")")
 		return 2
 	}
+	login, err := oidcFromEnv(context.Background(), dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "soma:", err)
+		return 1
+	}
+	if login != nil && !multi {
+		fmt.Fprintln(os.Stderr, "soma: OIDC requires multi-user mode")
+		return 2
+	}
 	trace.InitFromEnv(soma.Version)
 	var s interface {
 		Handler() http.Handler
 		Shutdown(context.Context) error
 	}
 	if multi {
-		s, err = server.NewMulti(server.MultiOptions{Root: dir})
+		opts := server.MultiOptions{Root: dir}
+		if login != nil {
+			opts.BrowserUser = login.browserUser
+			opts.BrowserLoginURL = oidcLoginPath
+		}
+		s, err = server.NewMulti(opts)
 	} else {
 		s, err = server.New(server.Options{Root: dir, Token: token})
 	}
@@ -78,7 +92,11 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	hs := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	handler := s.Handler()
+	if login != nil {
+		handler = login.wrap(handler)
+	}
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
 	served := make(chan error, 2)
 	go func() { served <- hs.Serve(ln) }()
 	fmt.Fprintln(os.Stderr, "soma: listening on", ln.Addr())

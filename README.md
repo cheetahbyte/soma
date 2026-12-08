@@ -49,6 +49,10 @@ Before using the library, set `soma.Program` and `soma.Version` to identify the 
 
 Soma preserves axon's existing file formats. It doesn't migrate credentials or manage Claude Code's credentials.
 
+## Single sign-on
+
+Multi-user servers can use [Authentik through OpenID Connect](docs/oidc.md). Explicit identity links preserve existing user data and credentials. Local passwords and tokens remain supported.
+
 ## HTTP libraries
 
 Create a handler with `server.New(server.Options{Root: root, Token: token})`, then serve its `Handler()` with Go's HTTP server. Call `Shutdown(ctx)` when stopping the embedding program. The handler requires a bearer token and the `Soma-Protocol` version header on every request.
