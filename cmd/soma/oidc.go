@@ -115,7 +115,7 @@ func oidcTrustedURL(raw string) bool {
 func oidcReturnTo(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && len(raw) <= 1500 && u.Scheme == "" && u.Host == "" && u.User == nil &&
-		u.Fragment == "" && u.RawPath == "" && (u.Path == "/oauth/authorize" || u.Path == "/oauth/device")
+		u.Fragment == "" && u.RawPath == "" && (u.Path == "/oauth/authorize" || u.Path == "/oauth/device" || u.Path == server.DashboardPath)
 }
 
 func (o *oidcLogin) cookieName(kind string) string {

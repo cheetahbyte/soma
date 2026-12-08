@@ -112,6 +112,10 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		m.oauth.ServeHTTP(w, r)
 		return
 	}
+	if r.URL.Path == DashboardPath {
+		m.dashboard(w, r)
+		return
+	}
 
 	users, err := m.loadUsers()
 	if err != nil {

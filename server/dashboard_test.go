@@ -1,0 +1,142 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cheetahbyte/soma"
+	"github.com/cheetahbyte/soma/wire"
+)
+
+func TestBuildDashboard(t *testing.T) {
+	now := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
+	e := func(seq int64, ago time.Duration, model string, input, cacheRead int, cost float64, ttft int64, stop soma.StopReason) wire.UsageEntry {
+		return wire.UsageEntry{Seq: seq, Time: now.Add(-ago), Upstream: "up", Model: model, StopReason: stop, TTFTMS: ttft,
+			Usage: soma.Usage{Input: input, CacheRead: cacheRead, Cost: cost}}
+	}
+	d := buildDashboard(now, 7, map[string][]wire.UsageEntry{
+		"noah": {
+			e(1, time.Hour, "opus", 1000, 3000, 30, 400, soma.StopEnd),
+			e(2, 2*time.Hour, "opus", 2000, 0, 10, 800, soma.StopAborted),
+			e(3, 9*24*time.Hour, "opus", 1000, 0, 20, 500, soma.StopEnd), // the week before
+		},
+		"jace": {e(7, 3*24*time.Hour, "sol", 4000, 0, 50, 1200, soma.StopEnd)}, // trimmed log
+		"idle": nil,
+	})
+
+	want := []dashTile{
+		{"Cost", "$90.00", "+350%", ""},
+		{"Tokens", "10k", "+900%", ""},
+		{"Requests", "3", "+200%", ""},
+		{"Cache hit", "30%", "+30.0 pts", "good"},
+		{"First token, median", "800 ms", "+60%", "bad"},
+	}
+	for i, w := range want {
+		if d.Tiles[i] != w {
+			t.Errorf("Tiles[%d] = %+v, want %+v", i, d.Tiles[i], w)
+		}
+	}
+	if d.Metric != "cost" || len(d.People) != 2 || d.People[0].Name != "jace" || d.People[1].Requests != "2" {
+		t.Errorf("people = %+v", d.People)
+	}
+	if len(d.Models) != 2 || d.Models[0].Model != "sol" || d.Models[1].Failed != 1 || d.Models[1].CacheHit != "50%" || d.Models[1].TTFT95 != "800 ms" {
+		t.Errorf("models = %+v", d.Models)
+	}
+	if len(d.Chart.Bars) != 7 || len(d.Chart.Bars[6].Segs) != 1 || len(d.Chart.Bars[3].Segs) != 1 {
+		t.Errorf("bars = %+v", d.Chart.Bars)
+	}
+	if len(d.Notes) != 1 || !strings.HasPrefix(d.Notes[0], "jace's log only reaches back") {
+		t.Errorf("notes = %q", d.Notes)
+	}
+	if d.Period != "2 Dec – 8 Dec 2026" {
+		t.Errorf("period = %q", d.Period)
+	}
+}
+
+func TestBuildDashboardEmpty(t *testing.T) {
+	d := buildDashboard(time.Now(), 30, map[string][]wire.UsageEntry{"a": nil})
+	if d.Chart != nil || d.People != nil || d.Models != nil || d.Tiles[0].Delta != "" || d.Tiles[3].Value != "—" {
+		t.Errorf("empty dashboard = %+v", d)
+	}
+}
+
+func TestFormatting(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 950: "950", 16_300_000: "16.3M", 409_000_000: "409M", 1_100_000_000: "1.1B"} {
+		if got := compact(v); got != want {
+			t.Errorf("compact(%v) = %q, want %q", v, got, want)
+		}
+	}
+	if grouped(1062) != "1,062" {
+		t.Errorf("grouped(1062) = %q", grouped(1062))
+	}
+	for v, want := range map[float64]string{0: "$0", 2.5: "$2.50", 20983.4: "$20,983"} {
+		if got := money(v); got != want {
+			t.Errorf("money(%v) = %q, want %q", v, got, want)
+		}
+	}
+	if duration(420) != "420 ms" || duration(1450) != "1.4 s" {
+		t.Errorf("duration = %q, %q", duration(420), duration(1450))
+	}
+}
+
+func TestDashboardHandler(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"alice", "bob"} {
+		if _, err := AddUser(root, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := `{"id":"x"}` + "\n" + `{"seq":1,"time":"` + time.Now().UTC().Format(time.RFC3339) + `","upstream":"chatgpt","model":"m","usage":{"input":1200,"cost":1.5}}` + "\n"
+	if err := os.WriteFile(filepath.Join(UserDir(root, "bob"), "usage.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viewer := ""
+	m, err := NewMulti(MultiOptions{
+		Root:            root,
+		BrowserUser:     func(*http.Request) (string, error) { return viewer, nil },
+		BrowserLoginURL: "/oauth/oidc/login",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Shutdown(t.Context())
+
+	get := func(target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
+		return rec
+	}
+	if rec := get(DashboardPath); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/oauth/oidc/login?return_to=%2Fdashboard" {
+		t.Fatalf("signed out: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	viewer = "alice"
+	rec := get(DashboardPath + "?days=7")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("signed in: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	for _, s := range []string{"Signed in as alice.", `href="?days=7" aria-current="page"`, "<td>m</td>", "$1.50", "<title>bob · "} {
+		if !strings.Contains(body, s) {
+			t.Errorf("body lacks %q", s)
+		}
+	}
+	if body := get(DashboardPath + "?days=5").Body.String(); !strings.Contains(body, `href="?days=30" aria-current="page"`) {
+		t.Error("an unknown range does not fall back to 30 days")
+	}
+
+	noSSO, err := NewMulti(MultiOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noSSO.Shutdown(t.Context())
+	rec = httptest.NewRecorder()
+	noSSO.Handler().ServeHTTP(rec, httptest.NewRequest("GET", DashboardPath, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("without OIDC: %d", rec.Code)
+	}
+}

@@ -101,6 +101,10 @@ Explicit model prices take precedence over catalog prices. Without usable prices
 
 The server appends one line to `<root>/usage.jsonl` for each provider call whose reply reports tokens, including aborted calls and replies that never reached the asking side. A line holds `seq`, `time`, `upstream`, `api`, `model`, `sessionId`, `usage`, `stopReason`, and (when present) `traceId`, `spanId`, `parentSpanId`, `ttftMs`, and `elapsedMs`, never message content. The file's first line, `{"id":...}`, names the log; a new log gets a new id and starts again at `seq` 1. When the file grows past `Options.UsageLogBytes` (default 16 MiB), the server keeps the newest lines that fit in half of it.
 
+### Dashboard
+
+In multi-user mode with [single sign-on](docs/oidc.md), `GET /dashboard` shows a linked, signed-in user the whole instance's usage over the last 7, 30, or 90 days (`?days=`, default 30): cost, tokens, requests, cache hit rate, and median time to first token against the period before; daily cost per person; and a table per upstream and model with time-to-first-token percentiles and failed replies. It reads every user's usage log and notes logs that were trimmed within the period. Days follow the server's time zone. Without a session it redirects to the SSO login; without OIDC it returns `404`.
+
 ### Tracing
 
 `soma/trace` provides zero-dependency W3C Trace Context propagation and opt-in OTLP/HTTP JSON export:
