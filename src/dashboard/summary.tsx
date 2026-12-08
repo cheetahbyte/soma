@@ -14,6 +14,8 @@ export const surfaceCard =
 
 export function Summary({ dashboard: d }: { dashboard: Dashboard }) {
   const [cost, ...rest] = d.tiles
+  const hasDelta = d.tiles.some((t) => t.delta)
+
   return (
     <section
       aria-label="Summary"
@@ -23,29 +25,37 @@ export function Summary({ dashboard: d }: { dashboard: Dashboard }) {
       )}
       style={{ animationDelay: "70ms" }}
     >
-      <div className="col-span-2 flex flex-col justify-between px-5 py-5 lg:col-span-1 lg:px-6 lg:py-5">
+      <div className="col-span-2 flex flex-col px-5 py-5 lg:col-span-1 lg:px-6 lg:py-5">
         <span className="text-xs text-muted-foreground">Estimated cost</span>
-        <div className="mt-2.5 text-[36px] leading-[1.05] font-medium tracking-[-0.035em] text-foreground">
-          <Scritto value={cost.value} />
-        </div>
-        <div className="mt-2.5 min-h-4 text-xs text-muted-foreground">
-          {cost.delta && (
-            <>
-              <Scritto value={cost.delta} className={cn("font-medium", deltaTone[cost.tone])} />{" "}
-              <span className="text-muted-foreground/75">vs prior {d.days}d</span>
-            </>
+        <div className="mt-auto pt-3">
+          <div className="text-[36px] leading-none font-medium tracking-[-0.035em] text-foreground">
+            <Scritto value={cost.value} />
+          </div>
+          {hasDelta && (
+            <div className="mt-2 min-h-4 text-xs text-muted-foreground">
+              {cost.delta && (
+                <>
+                  <Scritto value={cost.delta} className={cn("font-medium", deltaTone[cost.tone])} />{" "}
+                  <span className="text-muted-foreground/75">vs prior {d.days}d</span>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
 
       {rest.map((t) => (
-        <div key={t.label} className="flex flex-col justify-between px-5 py-5 lg:px-6 lg:py-5">
+        <div key={t.label} className="flex flex-col px-5 py-5 lg:px-6 lg:py-5">
           <span className="text-xs text-muted-foreground">{t.label}</span>
-          <div className="mt-2.5 text-[22px] leading-[1.1] font-medium tracking-[-0.025em] text-foreground">
-            <Scritto value={t.value} />
-          </div>
-          <div className={cn("mt-2.5 min-h-4 text-xs font-medium", deltaTone[t.tone])}>
-            {t.delta && <Scritto value={t.delta} />}
+          <div className="mt-auto pt-3">
+            <div className="text-[22px] leading-none font-medium tracking-[-0.025em] text-foreground">
+              <Scritto value={t.value} />
+            </div>
+            {hasDelta && (
+              <div className={cn("mt-2 min-h-4 text-xs font-medium", deltaTone[t.tone])}>
+                {t.delta && <Scritto value={t.delta} />}
+              </div>
+            )}
           </div>
         </div>
       ))}
