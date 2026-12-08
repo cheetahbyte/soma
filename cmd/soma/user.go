@@ -20,6 +20,8 @@ subcommands:
   list
   rotate-token <name>
   passwd [--password-stdin] <name>
+  link-oidc <name> <issuer> <subject>
+  unlink-oidc <name>
   tokens <name>
   revoke <name> <token-id>
   remove [--purge] <name>`
@@ -74,6 +76,28 @@ func userCommand(args []string) int {
 		}
 		fmt.Fprintf(os.Stderr, "Rotated token for user %s. Save this token; it will not be shown again:\n", args[1])
 		fmt.Println(tok)
+		return 0
+	case "link-oidc":
+		if len(args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: soma user link-oidc <name> <issuer> <subject>")
+			return 2
+		}
+		if err := server.LinkUserOIDC(dir, args[1], args[2], args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "Linked OIDC identity for user %s.\n", args[1])
+		return 0
+	case "unlink-oidc":
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: soma user unlink-oidc <name>")
+			return 2
+		}
+		if err := server.UnlinkUserOIDC(dir, args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "Unlinked OIDC identity for user %s.\n", args[1])
 		return 0
 	case "passwd":
 		return userPasswdCommand(dir, args[1:])
