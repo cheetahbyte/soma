@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soma — Device Authorization</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 420px; margin: 48px auto; padding: 0 16px; color: #111; }
+  h1 { font-size: 1.25rem; margin-bottom: 0.5rem; }
+  .err { color: #b91c1c; background: #fee2e2; padding: 10px 12px; border-radius: 6px; margin: 12px 0; font-size: 0.9rem; }
+  .ok { color: #166534; background: #dcfce7; padding: 12px; border-radius: 6px; margin: 16px 0; font-size: 0.95rem; }
+  label { display: block; margin-top: 12px; font-size: 0.9rem; font-weight: 500; }
+  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 4px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; }
+  button { margin-top: 16px; width: 100%; padding: 10px; background: #111; color: #fff; border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; }
+</style>
+</head>
+<body>
+  <h1>Authorize a device</h1>
+  {{if .Approved}}
+  <div class="ok">Device approved. You may close this window and return to your terminal.</div>
+  {{else}}
+  {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+  <form method="POST" action="/oauth/device">
+    <label for="user_code">Device Code</label>
+    <input id="user_code" name="user_code" type="text" placeholder="XXXX-XXXX" value="{{.UserCode}}" required autofocus>
+    {{if .BrowserUser}}
+    {{else if .MultiUser}}
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" required>
+    <label for="password">Password or Root Token</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    {{else}}
+    <label for="password">Server Token</label>
+    <input id="password" name="password" type="password" required>
+    {{end}}
+    <button type="submit">Approve{{if .BrowserUser}} as {{.BrowserUser}}{{end}}</button>
+    {{if .LoginURL}}<a href="{{.LoginURL}}">Sign in with SSO</a>{{end}}
+  </form>
+  {{end}}
+</body>
+</html>
