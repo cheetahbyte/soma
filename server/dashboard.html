@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Soma — Usage</title>
+<script type="module" src="/dashboard/app.js"></script>
 <style>
   :root {
     --bg: #fff; --fg: #0a0a0a; --muted: #737373; --line: #ebebeb; --soft: #f4f4f4; --pill: #fff;
@@ -31,6 +32,12 @@
   .refresh { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); transition: color 120ms, background-color 120ms, scale 120ms; }
   .refresh:hover { background: var(--soft); }
   .refresh:active { scale: 0.96; }
+  [data-loading] .refresh svg { animation: spin 700ms linear infinite; }
+  @keyframes spin { to { rotate: 360deg; } }
+  .avatar { display: grid; place-items: center; width: 28px; height: 28px; margin-left: 4px; border-radius: 50%; overflow: hidden; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.02em; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; outline: 1px solid rgb(0 0 0 / 0.1); outline-offset: -1px; border-radius: 50%; }
+  @media (prefers-color-scheme: dark) { .avatar img { outline-color: rgb(255 255 255 / 0.1); } }
+  scritto-text:not(:defined) { display: inline; white-space: nowrap !important; font-kerning: none; font-variant-ligatures: none; }
   nav a[aria-current] { background: var(--pill); color: var(--fg); font-weight: 500; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06); }
 
   /* Each stat is a column of label, value, delta; rows share baselines. */
@@ -96,7 +103,9 @@
     nav a { padding: 10px 14px; }
     .controls { width: 100%; }
     .controls nav:last-of-type { order: 2; }
-    .refresh { order: 1; margin-left: auto; width: 44px; height: 44px; }
+    .refresh { order: 1; margin: 0 -8px 0 auto; width: 44px; height: 44px; }
+    header { position: relative; }
+    .avatar { position: absolute; top: -3px; right: 0; margin: 0; }
     .share { justify-content: flex-end; }
     .up { display: block; margin-left: 0; }
   }
@@ -105,18 +114,19 @@
 <body>
 <main>
   <header>
-    <h1>{{if .Mine}}Your usage{{else}}Usage{{end}}<span>{{.Period}}</span></h1>
+    <h1>{{if .Mine}}Your usage{{else}}Usage{{end}}<span><scritto-text>{{.Period}}</scritto-text></span></h1>
     <div class="controls">
       <nav aria-label="Whose usage"><a href="?days={{.Days}}"{{if not .Mine}} aria-current="true"{{end}}>Everyone</a><a href="?days={{.Days}}&view=me"{{if .Mine}} aria-current="true"{{end}}>Just me</a></nav>
       <nav aria-label="Period">{{range .Ranges}}<a href="?days={{.Days}}{{if $.Mine}}&view=me{{end}}"{{if .Active}} aria-current="page"{{end}}>{{.Days}} days</a>{{end}}</nav>
       <a class="refresh" href="?days={{.Days}}{{if .Mine}}&view=me{{end}}" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg></a>
+      <span class="avatar" title="Signed in as {{.Viewer}}">{{if .Avatar}}<img src="{{.Avatar}}" alt="" referrerpolicy="no-referrer">{{else}}{{.Initials}}{{end}}</span>
     </div>
   </header>
 
   {{if .People}}
   <div class="summary num">
-    {{with index .Tiles 0}}<div class="stat hero"><div class="label">Estimated cost</div><div class="value">{{.Value}}</div><div class="delta"><span class="{{.Tone}}">{{.Delta}}</span>{{if .Delta}} vs previous {{$.Days}} days{{end}}&#8203;</div></div>{{end}}
-    {{range slice .Tiles 1}}<div class="stat"><div class="label">{{.Label}}</div><div class="value">{{.Value}}</div><div class="delta {{.Tone}}">{{.Delta}}&#8203;</div></div>{{end}}
+    {{with index .Tiles 0}}<div class="stat hero"><div class="label">Estimated cost</div><div class="value"><scritto-text>{{.Value}}</scritto-text></div><div class="delta"><span class="{{.Tone}}"><scritto-text>{{.Delta}}</scritto-text></span>{{if .Delta}} vs previous {{$.Days}} days{{end}}&#8203;</div></div>{{end}}
+    {{range slice .Tiles 1}}<div class="stat"><div class="label">{{.Label}}</div><div class="value"><scritto-text>{{.Value}}</scritto-text></div><div class="delta {{.Tone}}"><scritto-text>{{.Delta}}</scritto-text>&#8203;</div></div>{{end}}
   </div>
 
   <section>
@@ -142,9 +152,9 @@
       <thead><tr><th class="c1">Person</th><th class="n c10">Cost</th><th class="n c10">Tokens</th><th class="n c10">Requests</th><th class="sh">Share of {{.Metric}}</th><th class="n c15 opt">Last active</th></tr></thead>
       <tbody>{{range .People}}<tr>
         <td><span class="who"><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span></td>
-        <td class="n">{{.Cost}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Requests}}</td>
-        <td class="sh"><div class="share"><div class="track"><div class="fill" style="width: {{printf "%.1f" .Share}}%; background: {{.Color}}"></div></div><span>{{printf "%.0f" .Share}}%</span></div></td>
-        <td class="n muted opt">{{.LastActive}}</td>
+        <td class="n"><scritto-text>{{.Cost}}</scritto-text></td><td class="n"><scritto-text>{{.Tokens}}</scritto-text></td><td class="n"><scritto-text>{{.Requests}}</scritto-text></td>
+        <td class="sh"><div class="share"><div class="track"><div class="fill" style="width: {{printf "%.1f" .Share}}%; background: {{.Color}}"></div></div><span><scritto-text>{{printf "%.0f" .Share}}%</scritto-text></span></div></td>
+        <td class="n muted opt"><scritto-text>{{.LastActive}}</scritto-text></td>
       </tr>{{end}}</tbody>
     </table></div>
   </section>{{end}}
@@ -155,8 +165,8 @@
       <thead><tr><th class="c1">Model</th><th class="n c10">Cost</th><th class="n c10">Tokens</th><th class="n c10 opt">Requests</th><th class="n c10 opt">Cache hit</th><th class="n opt">First token p50</th><th class="n c8 opt">p95</th><th class="n c10">Failed</th></tr></thead>
       <tbody>{{range .Models}}<tr>
         <td>{{.Model}}<span class="up">{{.Upstream}}</span></td>
-        <td class="n">{{.Cost}}</td><td class="n">{{.Tokens}}</td><td class="n opt">{{.Requests}}</td><td class="n opt">{{.CacheHit}}</td>
-        <td class="n opt">{{.TTFT50}}</td><td class="n opt">{{.TTFT95}}</td><td class="n {{if .Alarm}}bad{{else}}muted{{end}}">{{.FailRate}}</td>
+        <td class="n"><scritto-text>{{.Cost}}</scritto-text></td><td class="n"><scritto-text>{{.Tokens}}</scritto-text></td><td class="n opt"><scritto-text>{{.Requests}}</scritto-text></td><td class="n opt"><scritto-text>{{.CacheHit}}</scritto-text></td>
+        <td class="n opt"><scritto-text>{{.TTFT50}}</scritto-text></td><td class="n opt"><scritto-text>{{.TTFT95}}</scritto-text></td><td class="n {{if .Alarm}}bad{{else}}muted{{end}}"><scritto-text>{{.FailRate}}</scritto-text></td>
       </tr>{{end}}</tbody>
     </table></div>
   </section>

@@ -24,6 +24,7 @@ const UsersFileName = "users.json"
 type UserRecord struct {
 	Created time.Time     `json:"created"`
 	OIDC    *OIDCIdentity `json:"oidc,omitempty"`
+	Picture string        `json:"picture,omitempty"` // HTTPS avatar URL from the last sign-in
 }
 
 // OIDCIdentity identifies an external account by its exact issuer and subject.
@@ -255,6 +256,31 @@ func OIDCUser(root, issuer, subject, preferredUsername string) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// SetPicture records the avatar URL from name's latest sign-in. Anything but
+// an HTTPS URL, such as the data: URIs some providers send for generated
+// avatars, clears it.
+func SetPicture(root, name, picture string) error {
+	if u, err := url.Parse(picture); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(picture) > 2048 {
+		picture = ""
+	}
+	unlock, err := lockUsers(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadUsers(root)
+	if err != nil {
+		return err
+	}
+	rec, ok := store.Users[name]
+	if !ok || rec.Picture == picture {
+		return nil
+	}
+	rec.Picture = picture
+	store.Users[name] = rec
+	return writeUsersLocked(root, store)
 }
 
 // accountName derives a valid, untaken account name from a preferred_username

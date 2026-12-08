@@ -109,6 +109,9 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		m.dashboard(w, r)
 		return
 	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && serveDashboardScript(w, r) {
+		return
+	}
 
 	users, err := m.loadUsers()
 	if err != nil {

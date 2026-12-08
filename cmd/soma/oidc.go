@@ -252,10 +252,15 @@ func (o *oidcLogin) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	var claims struct {
 		PreferredUsername string `json:"preferred_username"`
+		Picture           string `json:"picture"`
 	}
 	_ = identity.Claims(&claims)
 	user, err := server.OIDCUser(o.root, identity.Issuer, identity.Subject, claims.PreferredUsername)
 	if err != nil {
+		http.Error(w, "Could not open your Soma account", http.StatusInternalServerError)
+		return
+	}
+	if err := server.SetPicture(o.root, user, claims.Picture); err != nil {
 		http.Error(w, "Could not open your Soma account", http.StatusInternalServerError)
 		return
 	}

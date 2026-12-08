@@ -86,6 +86,9 @@ func TestFormatting(t *testing.T) {
 			t.Errorf("compact(%v) = %q, want %q", v, got, want)
 		}
 	}
+	if initials("laura-thiel") != "LT" || initials("leo") != "L" || initials("a_b.c") != "AB" {
+		t.Errorf("initials = %q, %q, %q", initials("laura-thiel"), initials("leo"), initials("a_b.c"))
+	}
 	if grouped(1062) != "1,062" {
 		t.Errorf("grouped(1062) = %q", grouped(1062))
 	}
@@ -151,6 +154,22 @@ func TestDashboardHandler(t *testing.T) {
 	}
 	if strings.Contains(body, "bob") {
 		t.Error("own view shows another user")
+	}
+
+	if !strings.Contains(body, `<span class="avatar" title="Signed in as alice">A</span>`) {
+		t.Error("no initials without a picture")
+	}
+	if err := SetPicture(root, "alice", "https://cdn.example/alice.png"); err != nil {
+		t.Fatal(err)
+	}
+	rec = get(DashboardPath)
+	if !strings.Contains(rec.Body.String(), `<img src="https://cdn.example/alice.png"`) || !strings.HasSuffix(rec.Header().Get("Content-Security-Policy"), "img-src https://cdn.example") {
+		t.Errorf("avatar: CSP %q", rec.Header().Get("Content-Security-Policy"))
+	}
+	for _, path := range []string{"/dashboard/app.js", "/dashboard/scritto.js"} {
+		if rec := get(path); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/javascript; charset=utf-8" || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
+		}
 	}
 
 	noSSO, err := NewMulti(MultiOptions{Root: root})

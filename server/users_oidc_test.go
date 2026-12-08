@@ -197,3 +197,22 @@ func TestMigrateUsers(t *testing.T) {
 		t.Fatalf("migrated account sign-in = %q, %v", name, err)
 	}
 }
+
+func TestSetPicture(t *testing.T) {
+	root := t.TempDir()
+	if _, err := OIDCUser(root, "https://identity.example", "s", "leo"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"https://cdn.example/a.png", "https://cdn.example/a.png"},
+		{"data:image/svg+xml;base64,PHN2Zz4=", ""}, // a generated avatar
+		{"http://cdn.example/a.png", ""},
+	} {
+		if err := SetPicture(root, "leo", tc.in); err != nil {
+			t.Fatal(err)
+		}
+		if store, err := LoadUsers(root); err != nil || store.Users["leo"].Picture != tc.want || store.Users["leo"].OIDC == nil {
+			t.Errorf("SetPicture(%q): record = %+v, %v", tc.in, store.Users["leo"], err)
+		}
+	}
+}

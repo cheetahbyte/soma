@@ -44,18 +44,56 @@ var dashboardHTML string
 
 var dashboardTmpl = template.Must(template.New("dashboard").Parse(dashboardHTML))
 
+// The dashboard's script and the rolling-number library it imports; neither
+// holds user data, so they are served without a session.
+var (
+	//go:embed dashboard.js
+	dashboardJS []byte
+	//go:embed scritto.js
+	scrittoJS []byte
+)
+
+var dashboardScripts = map[string][]byte{
+	DashboardPath + "/app.js":     dashboardJS,
+	DashboardPath + "/scritto.js": scrittoJS,
+}
+
+func serveDashboardScript(w http.ResponseWriter, r *http.Request) bool {
+	js, ok := dashboardScripts[r.URL.Path]
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodHead {
+		w.Write(js)
+	}
+	return true
+}
+
+// initials shortens an account name such as "laura-thiel" to "LT".
+func initials(name string) string {
+	var out []rune
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
+		out = append(out, []rune(strings.ToUpper(part))[0])
+	}
+	return string(out[:min(len(out), 2)])
+}
+
 type dashboard struct {
-	Viewer string
-	Mine   bool // only the viewer's own usage
-	Days   int
-	Ranges []dashRange
-	Period string
-	Tiles  []dashTile
-	Metric string // "cost" or "tokens"
-	Chart  *dashChart
-	People []dashPerson
-	Models []dashModel
-	Notes  []string
+	Viewer   string
+	Avatar   string // HTTPS picture URL, else Initials show
+	Initials string
+	Mine     bool // only the viewer's own usage
+	Days     int
+	Ranges   []dashRange
+	Period   string
+	Tiles    []dashTile
+	Metric   string // "cost" or "tokens"
+	Chart    *dashChart
+	People   []dashPerson
+	Models   []dashModel
+	Notes    []string
 }
 
 type dashRange struct {
@@ -544,13 +582,17 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		only = viewer
 	}
 	d := buildDashboard(time.Now(), days, logs, only)
-	d.Viewer = viewer
+	d.Viewer, d.Avatar, d.Initials = viewer, users[viewer].Picture, initials(viewer)
+	imgSrc := "'none'"
+	if u, err := url.Parse(d.Avatar); err == nil && d.Avatar != "" {
+		imgSrc = "https://" + u.Host
+	}
 	var buf bytes.Buffer
 	if err := dashboardTmpl.Execute(&buf, d); err != nil {
 		http.Error(w, "Could not render the dashboard", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src "+imgSrc)
 	w.Write(buf.Bytes())
 }
