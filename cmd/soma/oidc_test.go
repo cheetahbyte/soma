@@ -218,7 +218,7 @@ func TestOIDCLoginToExistingAccount(t *testing.T) {
 	for _, path := range []string{returnTo, "/oauth/device?user_code=ABCD-EFGH"} {
 		resp := f.request(t, "GET", path, nil, session)
 		page, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "Sign in with SSO") || strings.Contains(string(page), "Approve as leo") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "Sign in") || strings.Contains(string(page), "Approve as leo") {
 			t.Fatal("revoked session blocked browser recovery")
 		}
 	}
@@ -316,7 +316,7 @@ func TestOIDCCookieAndReturnBoundaries(t *testing.T) {
 	}
 	for _, kind := range []string{"flow", "session"} {
 		w := httptest.NewRecorder()
-		if err := f.login.setCookie(w, kind, oidcCookie{Expires: time.Now().Add(-time.Second).Unix()}); err != nil {
+		if err := f.login.setCookie(w, nil, kind, oidcCookie{Expires: time.Now().Add(-time.Second).Unix()}); err != nil {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest("GET", "/", nil)
@@ -327,7 +327,7 @@ func TestOIDCCookieAndReturnBoundaries(t *testing.T) {
 	}
 	f.login.secure = true
 	w := httptest.NewRecorder()
-	if err := f.login.setCookie(w, "session", oidcCookie{Expires: time.Now().Add(time.Minute).Unix()}); err != nil {
+	if err := f.login.setCookie(w, nil, "session", oidcCookie{Expires: time.Now().Add(time.Minute).Unix()}); err != nil {
 		t.Fatal(err)
 	}
 	cookie := w.Result().Cookies()[0]

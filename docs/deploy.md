@@ -45,7 +45,7 @@ The build copies the whole repository, including `go.work` and `go.work.sum`, be
    | `SOMA_OIDC_ISSUER`, `SOMA_OIDC_CLIENT_ID`, `SOMA_OIDC_CLIENT_SECRET`, `SOMA_OIDC_REDIRECT_URL` | The Authentik settings from [Configure Soma](oidc.md#configure-soma). The server refuses to start without them. |
    | `TS_AUTHKEY` | The Tailscale auth key. Without it the server listens only on `--listen`, and laptops cannot reach it. |
 
-   Never commit the client secret or the auth key. Use placeholders in notes and scripts. Don't set `SOMA_TOKEN`; the server refuses to start while it is set.
+   Never commit the client secret or the auth key. Use placeholders in notes and scripts. Don't set `SOMA_TOKEN`: it's for [single-user mode](single-user.md), and the server refuses to start with both.
 5. Do not generate a public domain for the service. Sign-in is a second check; the first is that the server is reachable only from the tailnet and the project's private network.
 6. Deploy. The log shows `soma: listening on [::]:7662`, and with `TS_AUTHKEY` set, `soma: listening on the tailnet as soma, port 80`. The tailnet host name is `soma` unless you change the command. To use another name, set a start command of `soma serve --listen [::]:7662 --hostname NAME`. **Confirm** that the new machine appears in the Tailscale admin console.
 
@@ -111,7 +111,7 @@ On the server's tailnet, run:
 axon login http://soma
 ```
 
-Approve the client in the browser: select **Sign in with SSO**, sign in through Authentik, and approve as your account. Then choose an upstream/model from the server. Use the actual tailnet hostname if it differs from `soma`. For connections outside a trusted private network, use HTTPS.
+Approve the client in the browser: select **Sign in**, sign in through Authentik, and approve as your account. Then choose an upstream/model from the server. Use the actual tailnet hostname if it differs from `soma`. For connections outside a trusted private network, use HTTPS.
 
 ### Connect a sandbox
 

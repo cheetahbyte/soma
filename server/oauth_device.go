@@ -166,14 +166,14 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 	}
 	if !ok {
 		if isJSON {
-			writeOAuthError(w, http.StatusUnauthorized, "access_denied", "sign in with SSO to approve")
+			writeOAuthError(w, http.StatusUnauthorized, "access_denied", "sign in to approve")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = deviceTmpl.Execute(w, deviceView{
 			UserCode: p.UserCode,
-			Error:    "Sign in with SSO to approve.",
+			Error:    "Sign in to approve.",
 			LoginURL: h.loginURL(r),
 		})
 		return

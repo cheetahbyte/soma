@@ -36,30 +36,37 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	if os.Getenv("SOMA_TOKEN") != "" {
-		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is no longer used; accounts sign in with OIDC only. Unset it and set the SOMA_OIDC_* variables")
-		return 2
-	}
+	token := os.Getenv("SOMA_TOKEN")
 	login, err := oidcFromEnv(context.Background(), dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	if login == nil {
-		fmt.Fprintln(os.Stderr, "soma: OIDC is not configured; set SOMA_OIDC_ISSUER, SOMA_OIDC_CLIENT_ID, SOMA_OIDC_CLIENT_SECRET, and SOMA_OIDC_REDIRECT_URL")
+	switch {
+	case login != nil && token != "":
+		fmt.Fprintln(os.Stderr, "soma: both OIDC and SOMA_TOKEN are set; set the SOMA_OIDC_* variables for a team, or only SOMA_TOKEN for single-user mode")
 		return 2
-	}
-	unlinked, err := server.MigrateUsers(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "soma:", err)
-		return 1
-	}
-	if len(unlinked) > 0 {
-		fmt.Fprintf(os.Stderr, "soma: these accounts have no OIDC identity and can no longer sign in: %s. Remove them with \"soma user remove <name>\" (their data stays on disk) before starting\n", strings.Join(unlinked, ", "))
-		return 1
+	case login == nil && token == "":
+		fmt.Fprintln(os.Stderr, "soma: no sign-in is configured; set SOMA_OIDC_ISSUER, SOMA_OIDC_CLIENT_ID, SOMA_OIDC_CLIENT_SECRET, and SOMA_OIDC_REDIRECT_URL for a team, or SOMA_TOKEN for single-user mode")
+		return 2
+	case token != "":
+		if login, err = tokenLoginFor(dir, token); err != nil {
+			fmt.Fprintln(os.Stderr, "soma:", err)
+			return 1
+		}
+	default:
+		unlinked, err := server.MigrateUsers(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "soma:", err)
+			return 1
+		}
+		if len(unlinked) > 0 {
+			fmt.Fprintf(os.Stderr, "soma: these accounts have no OIDC identity and can no longer sign in: %s. Remove them with \"soma user remove <name>\" (their data stays on disk) before starting\n", strings.Join(unlinked, ", "))
+			return 1
+		}
 	}
 	trace.InitFromEnv(soma.Version)
-	s, err := server.NewMulti(server.MultiOptions{Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: oidcLoginPath})
+	s, err := server.NewMulti(server.MultiOptions{Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: login.loginPath()})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1

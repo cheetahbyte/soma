@@ -96,7 +96,7 @@ func TestOAuthBrowserIdentity(t *testing.T) {
 	assertLogin := func(body, target string) {
 		t.Helper()
 		expected := "/auth/login?" + url.Values{"provider": {"trusted"}, "return_to": {target}}.Encode()
-		if !strings.Contains(body, `href="`+html.EscapeString(expected)+`"`) || !strings.Contains(body, "Sign in with SSO") {
+		if !strings.Contains(body, `href="`+html.EscapeString(expected)+`"`) || !strings.Contains(body, "Sign in") {
 			t.Fatalf("missing escaped SSO link %q in %s", expected, body)
 		}
 	}

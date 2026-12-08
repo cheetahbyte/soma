@@ -2,6 +2,8 @@
 
 **Status:** implemented, 2026-12-08. Supersedes the authentication and CLI parts of [multi-user.md](multi-user.md).
 
+**Amended 2026-12-08:** single-user mode returns for self-hosters, as a second sign-in method rather than a separate server. With only `SOMA_TOKEN` set, one account, `owner`, exists; the token signs browsers in at `/oauth/login` with the same session cookie as SSO, and programs still get client tokens. A team install, with OIDC, is unchanged: Soma refuses to start with both, and refuses single-user mode while `users.json` holds other accounts, so no team member's tokens outlive Authentik.
+
 Terms extend [multi-user.md](multi-user.md). An **identity** is an exact OIDC issuer and subject (`sub`). An **account** is an entry in `users.json` with its user root under `<SOMA_HOME>/users/<name>`. A **client token** is a revocable token in a user's `tokens.json`, issued through the OAuth or device flow or `POST /v1/tokens`.
 
 ## Problem

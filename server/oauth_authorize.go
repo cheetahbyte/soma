@@ -112,7 +112,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = authorizeTmpl.Execute(w, authorizeView{
 			authorizeParams: p,
-			Error:           "Sign in with SSO to approve.",
+			Error:           "Sign in to approve.",
 			LoginURL:        h.loginURL(r),
 		})
 		return

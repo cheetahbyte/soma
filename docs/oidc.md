@@ -1,6 +1,6 @@
 # Sign in to Soma with Authentik
 
-Soma signs people in only through OpenID Connect (OIDC). Authentik authenticates the person; Soma issues its own client tokens.
+A team signs in to Soma through OpenID Connect (OIDC). Authentik authenticates the person; Soma issues its own client tokens. To run Soma for only yourself without an identity provider, see [Host Soma for yourself](single-user.md).
 
 An identity is the exact issuer and subject (`sub`) Authentik issues. The first time an identity signs in, Soma creates an account for it. Every later sign-in with that identity reaches the same account. A matching username or email address never reaches an existing account.
 
@@ -26,7 +26,7 @@ Set these variables on the Soma service:
 | `SOMA_OIDC_CLIENT_SECRET` | The Authentik client secret |
 | `SOMA_OIDC_REDIRECT_URL` | `https://SOMA_HOST/oauth/oidc/callback` |
 
-Unset `SOMA_TOKEN`; Soma refuses to start while it is set. Store the client secret in deployment secrets, not in Git.
+Unset `SOMA_TOKEN`; Soma refuses to start when both OIDC and `SOMA_TOKEN` are set. Store the client secret in deployment secrets, not in Git.
 
 Restart Soma after changing these variables. Missing or partial configuration, or failed discovery, prevents startup.
 
@@ -40,7 +40,7 @@ Use HTTPS. HTTP is accepted only for literal loopback hosts during local develop
 
 ## Upgrade from linked accounts
 
-Earlier versions created accounts with `soma user add`, signed people in with passwords and root tokens, and linked accounts to Authentik with `soma user link-oidc`. This version removes all three, and single-user mode.
+Earlier versions created accounts with `soma user add`, signed people in with passwords and root tokens, and linked accounts to Authentik with `soma user link-oidc`. This version removes all three. Single-user mode was removed too, and later returned as [a token sign-in](single-user.md).
 
 1. Back up the complete persistent Soma volume.
 2. With the earlier version, run `soma user list` and link every account that someone still uses with `soma user link-oidc`. Remove the others with `soma user remove NAME`; their data stays on disk.
@@ -64,7 +64,7 @@ To revoke one client instead, find it with `soma user tokens NAME` and run `soma
 ## Sign in
 
 1. Start the existing client login flow, such as `axon login https://SOMA_HOST`.
-2. On the Soma approval page, select **Sign in with SSO**.
+2. On the Soma approval page, select **Sign in**.
 3. Sign in through Authentik.
 4. Verify the account shown by Soma, then approve the client or device.
 

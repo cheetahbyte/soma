@@ -10,17 +10,17 @@ import (
 	"github.com/cheetahbyte/soma/server"
 )
 
-func TestServeRequiresOIDC(t *testing.T) {
+func TestServeRequiresSignIn(t *testing.T) {
 	t.Setenv("SOMA_HOME", t.TempDir())
 	for _, name := range []string{"SOMA_TOKEN", "SOMA_OIDC_ISSUER", "SOMA_OIDC_CLIENT_ID", "SOMA_OIDC_CLIENT_SECRET", "SOMA_OIDC_REDIRECT_URL"} {
 		t.Setenv(name, "")
 	}
 	if code := serveCommand(nil); code != 2 {
-		t.Fatalf("serve without OIDC = %d, want 2", code)
+		t.Fatalf("serve without OIDC or SOMA_TOKEN = %d, want 2", code)
 	}
-	t.Setenv("SOMA_TOKEN", "old-token")
-	if code := serveCommand(nil); code != 2 {
-		t.Fatalf("serve with SOMA_TOKEN = %d, want 2", code)
+	t.Setenv("SOMA_TOKEN", "short-token")
+	if code := serveCommand(nil); code != 1 {
+		t.Fatalf("serve with a short SOMA_TOKEN = %d, want 1", code)
 	}
 	if code := serveCommand([]string{"--multi-user"}); code != 2 {
 		t.Fatalf("serve --multi-user = %d, want 2", code)

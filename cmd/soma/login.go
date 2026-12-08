@@ -74,7 +74,7 @@ func loginDirs(user string) (baseDir, targetDir string, code int) {
 		return "", "", 1
 	}
 	if _, ok := store.Users[user]; !ok {
-		fmt.Fprintf(os.Stderr, "soma: user %q does not exist (it is created when its owner first signs in with SSO)\n", user)
+		fmt.Fprintf(os.Stderr, "soma: user %q does not exist (it is created at its owner's first SSO sign-in, or as \"owner\" in single-user mode)\n", user)
 		return "", "", 1
 	}
 	return baseDir, server.UserDir(baseDir, user), 0

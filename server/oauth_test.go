@@ -174,7 +174,7 @@ func TestOAuthPKCEFlow(t *testing.T) {
 		t.Fatalf("GET /oauth/authorize status = %d, want 200", resp.StatusCode)
 	}
 	htmlStr := string(htmlBytes)
-	if !strings.Contains(htmlStr, "axon") || !strings.Contains(htmlStr, "macbook") || !strings.Contains(htmlStr, "Sign in with SSO") ||
+	if !strings.Contains(htmlStr, "axon") || !strings.Contains(htmlStr, "macbook") || !strings.Contains(htmlStr, "Sign in") ||
 		strings.Contains(htmlStr, `name="password"`) || strings.Contains(htmlStr, `name="username"`) {
 		t.Fatalf("GET /oauth/authorize without a session: %s", htmlStr)
 	}

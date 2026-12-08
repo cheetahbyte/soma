@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cheetahbyte/soma/server"
@@ -26,6 +27,8 @@ const oidcSessionTTL = 10 * time.Minute
 
 // OIDC stays in the CLI module so the Soma library remains dependency-free.
 // Cookies use a process-local key: restarting Soma requires signing in again.
+// In single-user mode, token is set and browsers sign in with it instead;
+// see token_login.go.
 type oidcLogin struct {
 	root     string
 	config   oauth2.Config
@@ -33,6 +36,7 @@ type oidcLogin struct {
 	client   *http.Client
 	cookies  cipher.AEAD
 	secure   bool
+	token    string
 }
 
 type oidcCookie struct {
@@ -81,15 +85,7 @@ func oidcFromEnv(ctx context.Context, root string) (*oidcLogin, error) {
 	if !oidcTrustedURL(endpoint.AuthURL) || !oidcTrustedURL(endpoint.TokenURL) || !oidcTrustedURL(metadata.JWKS) {
 		return nil, errors.New("OIDC discovery returned an insecure endpoint")
 	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	cookies, err := cipher.NewGCM(block)
+	cookies, err := newCookieCipher()
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +97,18 @@ func oidcFromEnv(ctx context.Context, root string) (*oidcLogin, error) {
 		},
 		verifier: provider.VerifierContext(ctx, &oidc.Config{ClientID: clientID}),
 	}, nil
+}
+
+func newCookieCipher() (cipher.AEAD, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
 }
 
 func oidcTrustedURL(raw string) bool {
@@ -118,14 +126,25 @@ func oidcReturnTo(raw string) bool {
 		u.Fragment == "" && u.RawPath == "" && (u.Path == "/oauth/authorize" || u.Path == "/oauth/device" || u.Path == server.DashboardPath)
 }
 
-func (o *oidcLogin) cookieName(kind string) string {
-	if o.secure {
+func (o *oidcLogin) cookieName(kind string) string { return o.cookieNameFor(nil, kind) }
+
+// secureFor reports whether cookies need HTTPS. OIDC knows from its redirect
+// URL; single-user mode has no configured URL and follows the request.
+func (o *oidcLogin) secureFor(r *http.Request) bool {
+	if o.token == "" || r == nil {
+		return o.secure
+	}
+	return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
+func (o *oidcLogin) cookieNameFor(r *http.Request, kind string) string {
+	if o.secureFor(r) {
 		return "__Host-soma-oidc-" + kind
 	}
 	return "soma-oidc-" + kind
 }
 
-func (o *oidcLogin) setCookie(w http.ResponseWriter, kind string, value oidcCookie) error {
+func (o *oidcLogin) setCookie(w http.ResponseWriter, r *http.Request, kind string, value oidcCookie) error {
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -140,15 +159,15 @@ func (o *oidcLogin) setCookie(w http.ResponseWriter, kind string, value oidcCook
 		return errors.New("OIDC cookie is too large")
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: o.cookieName(kind), Value: encoded, Path: "/", HttpOnly: true,
-		Secure: o.secure, SameSite: http.SameSiteLaxMode, MaxAge: int(oidcSessionTTL.Seconds()),
+		Name: o.cookieNameFor(r, kind), Value: encoded, Path: "/", HttpOnly: true,
+		Secure: o.secureFor(r), SameSite: http.SameSiteLaxMode, MaxAge: int(oidcSessionTTL.Seconds()),
 	})
 	return nil
 }
 
 func (o *oidcLogin) readCookie(r *http.Request, kind string) (oidcCookie, error) {
 	var value oidcCookie
-	cookie, err := r.Cookie(o.cookieName(kind))
+	cookie, err := r.Cookie(o.cookieNameFor(r, kind))
 	if err != nil {
 		return value, err
 	}
@@ -176,6 +195,12 @@ func (o *oidcLogin) browserUser(r *http.Request) (string, error) {
 		// An expired/tampered cookie is not an authenticated identity.
 		return "", nil
 	}
+	if o.token != "" {
+		if session.User != singleUserName || session.Subject != "" {
+			return "", nil
+		}
+		return session.User, nil
+	}
 	users, err := server.LoadUsers(o.root)
 	if err != nil {
 		return "", err
@@ -189,8 +214,13 @@ func (o *oidcLogin) browserUser(r *http.Request) (string, error) {
 
 func (o *oidcLogin) wrap(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+oidcLoginPath, o.login)
-	mux.HandleFunc("GET "+oidcCallbackPath, o.callback)
+	if o.token != "" {
+		mux.HandleFunc("GET "+tokenLoginPath, o.tokenLoginPage)
+		mux.HandleFunc("POST "+tokenLoginPath, o.tokenLogin)
+	} else {
+		mux.HandleFunc("GET "+oidcLoginPath, o.login)
+		mux.HandleFunc("GET "+oidcCallbackPath, o.callback)
+	}
 	mux.Handle("/", next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -216,7 +246,7 @@ func (o *oidcLogin) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verifier := oauth2.GenerateVerifier()
-	err = o.setCookie(w, "flow", oidcCookie{
+	err = o.setCookie(w, r, "flow", oidcCookie{
 		Expires: time.Now().Add(oidcSessionTTL).Unix(), State: state,
 		Nonce: nonce, Verifier: verifier, ReturnTo: returnTo,
 	})
@@ -278,7 +308,7 @@ func (o *oidcLogin) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid OIDC return path", http.StatusBadRequest)
 		return
 	}
-	err = o.setCookie(w, "session", oidcCookie{
+	err = o.setCookie(w, r, "session", oidcCookie{
 		Expires: time.Now().Add(oidcSessionTTL).Unix(), Issuer: identity.Issuer, Subject: identity.Subject,
 		User: user, LinkID: link.ID,
 	})

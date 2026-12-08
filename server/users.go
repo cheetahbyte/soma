@@ -283,6 +283,43 @@ func SetPicture(root, name, picture string) error {
 	return writeUsersLocked(root, store)
 }
 
+// SingleUser prepares users.json for single-user mode: it creates the
+// account name, without an OIDC identity, unless it exists. It fails while
+// users.json holds any other account, whose client tokens would otherwise
+// keep working without its identity provider.
+func SingleUser(root, name string) error {
+	if !ValidUsername(name) {
+		return fmt.Errorf("soma: invalid username %q", name)
+	}
+	unlock, err := lockUsers(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadUsers(root)
+	if err != nil {
+		return err
+	}
+	var others []string
+	for n := range store.Users {
+		if n != name {
+			others = append(others, n)
+		}
+	}
+	if len(others) > 0 {
+		slices.Sort(others)
+		return fmt.Errorf("soma: single-user mode serves only %q, but users.json also has %s; remove them with \"soma user remove <name>\" or use OIDC", name, strings.Join(others, ", "))
+	}
+	if _, ok := store.Users[name]; ok {
+		return nil
+	}
+	if err := os.MkdirAll(UserDir(root, name), 0o700); err != nil {
+		return err
+	}
+	store.Users[name] = UserRecord{Created: time.Now().UTC().Truncate(time.Second)}
+	return writeUsersLocked(root, store)
+}
+
 // accountName derives a valid, untaken account name from a preferred_username
 // claim: the part before any '@', lowercased, with other characters replaced
 // by '-'. Without a usable claim it is "user-" and 8 hex digits of the
