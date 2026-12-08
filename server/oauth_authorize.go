@@ -48,7 +48,6 @@ var authorizeTmpl = template.Must(template.New("authorize").Parse(authorizeHTML)
 
 type authorizeView struct {
 	authorizeParams
-	MultiUser   bool
 	Error       string
 	BrowserUser string
 	LoginURL    string
@@ -69,7 +68,7 @@ func (h *oauthHandler) getAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	user, _, _, err := h.verify(r, "", "")
+	user, _, _, err := h.verify(r)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
@@ -79,7 +78,6 @@ func (h *oauthHandler) getAuthorize(w http.ResponseWriter, r *http.Request) {
 		BrowserUser:     user,
 		LoginURL:        h.loginURL(r),
 		authorizeParams: p,
-		MultiUser:       h.backend.multiUser,
 	})
 }
 
@@ -104,12 +102,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := strings.TrimSpace(r.FormValue("username"))
-	secret := r.FormValue("password")
-	if secret == "" {
-		secret = r.FormValue("token")
-	}
-	user, userRoot, ok, err := h.verify(r, username, secret)
+	user, userRoot, ok, err := h.verify(r)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
@@ -119,8 +112,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = authorizeTmpl.Execute(w, authorizeView{
 			authorizeParams: p,
-			MultiUser:       h.backend.multiUser,
-			Error:           "Invalid credentials.",
+			Error:           "Sign in with SSO to approve.",
 			LoginURL:        h.loginURL(r),
 		})
 		return

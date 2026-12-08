@@ -19,14 +19,13 @@ var deviceTmpl = template.Must(template.New("device").Parse(deviceHTML))
 type deviceView struct {
 	BrowserUser string
 	LoginURL    string
-	MultiUser   bool
 	UserCode    string
 	Error       string
 	Approved    bool
 }
 
 func (h *oauthHandler) getDevice(w http.ResponseWriter, r *http.Request) {
-	user, _, _, err := h.verify(r, "", "")
+	user, _, _, err := h.verify(r)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
@@ -35,7 +34,6 @@ func (h *oauthHandler) getDevice(w http.ResponseWriter, r *http.Request) {
 	_ = deviceTmpl.Execute(w, deviceView{
 		BrowserUser: user,
 		LoginURL:    h.loginURL(r),
-		MultiUser:   h.backend.multiUser,
 		UserCode:    strings.TrimSpace(r.URL.Query().Get("user_code")),
 	})
 }
@@ -44,9 +42,6 @@ type devicePostPayload struct {
 	ClientID string `json:"client_id"`
 	Label    string `json:"label"`
 	UserCode string `json:"user_code"`
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Token    string `json:"token"`
 }
 
 func parseDevicePost(r *http.Request) (devicePostPayload, bool, error) {
@@ -66,9 +61,6 @@ func parseDevicePost(r *http.Request) (devicePostPayload, bool, error) {
 	p.ClientID = r.FormValue("client_id")
 	p.Label = r.FormValue("label")
 	p.UserCode = r.FormValue("user_code")
-	p.Username = r.FormValue("username")
-	p.Password = r.FormValue("password")
-	p.Token = r.FormValue("token")
 	return p, false, nil
 }
 
@@ -167,28 +159,22 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p devicePostPayload, isJSON bool) {
-	username := strings.TrimSpace(p.Username)
-	secret := p.Password
-	if secret == "" {
-		secret = p.Token
-	}
-	user, userRoot, ok, err := h.verify(r, username, secret)
+	user, userRoot, ok, err := h.verify(r)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
 	}
 	if !ok {
 		if isJSON {
-			writeOAuthError(w, http.StatusUnauthorized, "access_denied", "invalid credentials")
+			writeOAuthError(w, http.StatusUnauthorized, "access_denied", "sign in with SSO to approve")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = deviceTmpl.Execute(w, deviceView{
-			MultiUser: h.backend.multiUser,
-			UserCode:  p.UserCode,
-			Error:     "Invalid credentials.",
-			LoginURL:  h.loginURL(r),
+			UserCode: p.UserCode,
+			Error:    "Sign in with SSO to approve.",
+			LoginURL: h.loginURL(r),
 		})
 		return
 	}
@@ -211,7 +197,6 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
 		_ = deviceTmpl.Execute(w, deviceView{
-			MultiUser:   h.backend.multiUser,
 			UserCode:    p.UserCode,
 			Error:       "Invalid or expired device code.",
 			LoginURL:    h.loginURL(r),
@@ -231,7 +216,6 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = deviceTmpl.Execute(w, deviceView{
-		MultiUser: h.backend.multiUser,
-		Approved:  true,
+		Approved: true,
 	})
 }

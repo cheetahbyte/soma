@@ -1,6 +1,6 @@
 # Multi-user soma on a single instance
 
-**Status:** implemented, 2026-12-07
+**Status:** implemented, 2026-12-07. Authentication, single-user mode, and account management are superseded by [oidc-only.md](oidc-only.md).
 
 Terms used here extend [soma.md](soma.md). An **instance root** is `SOMA_HOME` (default `~/.soma`), holding shared server state and the user registry. A **user root** is `<SOMA_HOME>/users/<name>`, holding one person's credentials, caches, usage log, blobs, artifacts, and Claude Code state. **Single-user mode** is today's `soma serve` with `SOMA_TOKEN` and one root. **Multi-user mode** is one `soma serve` process serving multiple users, each authenticated with their own bearer token and isolated in their own user root.
 

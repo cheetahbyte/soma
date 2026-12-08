@@ -97,7 +97,7 @@ func oidcFromEnv(ctx context.Context, root string) (*oidcLogin, error) {
 		root: root, client: client, cookies: cookies, secure: u.Scheme == "https",
 		config: oauth2.Config{
 			ClientID: clientID, ClientSecret: secret, Endpoint: endpoint,
-			RedirectURL: redirect, Scopes: []string{oidc.ScopeOpenID},
+			RedirectURL: redirect, Scopes: []string{oidc.ScopeOpenID, "profile"},
 		},
 		verifier: provider.VerifierContext(ctx, &oidc.Config{ClientID: clientID}),
 	}, nil
@@ -250,9 +250,13 @@ func (o *oidcLogin) callback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid sign-in identity", http.StatusUnauthorized)
 		return
 	}
-	user, err := server.FindOIDCUser(o.root, identity.Issuer, identity.Subject)
+	var claims struct {
+		PreferredUsername string `json:"preferred_username"`
+	}
+	_ = identity.Claims(&claims)
+	user, err := server.OIDCUser(o.root, identity.Issuer, identity.Subject, claims.PreferredUsername)
 	if err != nil {
-		http.Error(w, "This identity is not linked to a Soma account; ask the administrator", http.StatusForbidden)
+		http.Error(w, "Could not open your Soma account", http.StatusInternalServerError)
 		return
 	}
 	users, err := server.LoadUsers(o.root)

@@ -3,177 +3,197 @@ package server
 import (
 	"os"
 	"path/filepath"
-	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestUserOIDCLifecycle(t *testing.T) {
+func TestOIDCUserCreatesThenReusesAccount(t *testing.T) {
 	root := t.TempDir()
-	token, err := AddUser(root, "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := AddUser(root, "bob"); err != nil {
-		t.Fatal(err)
-	}
-	if err := SetUserPassword(root, "alice", "secret"); err != nil {
-		t.Fatal(err)
-	}
-	dataPath := filepath.Join(UserDir(root, "alice"), "data")
-	if err := os.WriteFile(dataPath, []byte("keep me"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := LoadUsers(root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	const issuer = "https://identity.example/tenant"
-	for i := 0; i < 2; i++ {
-		if err := LinkUserOIDC(root, "alice", issuer, "subject"); err != nil {
-			t.Fatal(err)
-		}
+	name, err := OIDCUser(root, issuer, "subject-1", "Laura.Thiel")
+	if err != nil || name != "laura-thiel" {
+		t.Fatalf("first sign-in = %q, %v", name, err)
 	}
-	if name, err := FindOIDCUser(root, issuer, "subject"); err != nil || name != "alice" {
-		t.Fatalf("lookup = %q, %v", name, err)
+	if fi, err := os.Stat(UserDir(root, name)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("account folder: %v", err)
 	}
-	linked, err := LoadUsers(root)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(UserDir(root, name), "data"), []byte("keep me"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	if got := linked.Users["alice"].OIDC; got == nil || got.Issuer != issuer || got.Subject != "subject" || got.ID == "" {
-		t.Fatalf("link = %+v", got)
-	}
-	for _, tc := range []struct{ name, issuer, subject string }{
-		{"bob", issuer, "subject"},
-		{"alice", issuer, "other"},
-		{"alice", "https://other.example", "subject"},
-	} {
-		if err := LinkUserOIDC(root, tc.name, tc.issuer, tc.subject); err == nil {
-			t.Fatalf("accepted conflicting link: %+v", tc)
-		}
-	}
-	after, err := LoadUsers(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(linked, after) {
-		t.Fatal("rejected links changed store")
-	}
-	rec := after.Users["alice"]
-	rec.OIDC = nil
-	if !reflect.DeepEqual(rec, before.Users["alice"]) {
-		t.Fatal("link changed existing fields")
-	}
-	if !VerifyUserCredentials(after.Users["alice"], token) || !VerifyUserCredentials(after.Users["alice"], "secret") {
-		t.Fatal("link broke credentials")
-	}
-	for i := 0; i < 2; i++ {
-		if err := UnlinkUserOIDC(root, "alice"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	after, err = LoadUsers(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("unlink did not restore original records")
-	}
-	if name, err := FindOIDCUser(root, issuer, "subject"); err == nil || name != "" {
-		t.Fatalf("unlinked lookup = %q, %v", name, err)
-	}
-	if data, err := os.ReadFile(dataPath); err != nil || string(data) != "keep me" {
-		t.Fatalf("data = %q, %v", data, err)
-	}
-	if err := LinkUserOIDC(root, "alice", issuer, "subject"); err != nil {
-		t.Fatal(err)
-	}
-	relinked, err := LoadUsers(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if relinked.Users["alice"].OIDC.ID == linked.Users["alice"].OIDC.ID {
-		t.Fatal("relink reused the revoked link ID")
-	}
-	if err := UnlinkUserOIDC(root, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if err := LinkUserOIDC(root, "alice", issuer, "new-subject"); err != nil {
-		t.Fatal(err)
-	}
-	if err := LinkUserOIDC(root, "bob", issuer, "subject"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestUserOIDCValidation(t *testing.T) {
-	root := t.TempDir()
-	if _, err := AddUser(root, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	for _, issuer := range []string{"https://identity.example", "https://identity.example/path", "http://localhost:8080", "http://127.0.0.1:8080/path", "http://[::1]:8080"} {
-		if err := LinkUserOIDC(root, "alice", issuer, "subject"); err != nil {
-			t.Errorf("%q: %v", issuer, err)
-		}
-		if err := UnlinkUserOIDC(root, "alice"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, issuer := range []string{"", "identity.example", "https://", "http://identity.example", "http://localhost.example", "http://127.0.0.2", "http://[::2]", "ftp://localhost", "https://user@identity.example", "https://identity.example?query", "https://identity.example#fragment", "https://identity.example?", "https://identity.example#"} {
-		if err := LinkUserOIDC(root, "alice", issuer, "subject"); err == nil {
-			t.Errorf("accepted issuer %q", issuer)
-		}
-	}
-	if err := LinkUserOIDC(root, "alice", "https://identity.example", ""); err == nil {
-		t.Fatal("accepted empty subject")
-	}
-	for _, name := range []string{"../alice", "missing"} {
-		if err := LinkUserOIDC(root, name, "https://identity.example", "subject"); err == nil {
-			t.Errorf("linked %q", name)
-		}
-		if err := UnlinkUserOIDC(root, name); err == nil {
-			t.Errorf("unlinked %q", name)
-		}
-	}
-}
-
-func TestFindOIDCUserFailsClosed(t *testing.T) {
-	root := t.TempDir()
-	const issuer = "https://identity.example"
-	if _, err := AddUser(root, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	// A subject matching a username must never create an implicit link.
-	if name, err := FindOIDCUser(root, issuer, "alice"); err == nil || name != "" {
-		t.Fatalf("implicit lookup = %q, %v", name, err)
-	}
-	if err := LinkUserOIDC(root, "alice", issuer, "subject"); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []OIDCIdentity{{Issuer: issuer, Subject: "unknown"}, {Issuer: "https://other.example", Subject: "subject"}, {Issuer: issuer + "/", Subject: "subject"}} {
-		if name, err := FindOIDCUser(root, tc.Issuer, tc.Subject); err == nil || name != "" {
-			t.Fatalf("unknown lookup = %q, %v", name, err)
-		}
 	}
 	store, err := LoadUsers(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Users["bob"] = store.Users["alice"]
+	link := store.Users[name].OIDC
+	if link == nil || link.Issuer != issuer || link.Subject != "subject-1" || link.ID == "" || store.Users[name].Created.IsZero() {
+		t.Fatalf("record = %+v", store.Users[name])
+	}
+
+	// The same identity reaches the same account, even after a rename upstream.
+	again, err := OIDCUser(root, issuer, "subject-1", "laura.renamed")
+	if err != nil || again != name {
+		t.Fatalf("second sign-in = %q, %v", again, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(UserDir(root, name), "data")); err != nil || string(data) != "keep me" {
+		t.Fatalf("data = %q, %v", data, err)
+	}
+
+	// Another identity with the same name, or the same subject at another
+	// issuer, gets its own account; matching names never link.
+	for _, tc := range []struct{ issuer, subject, want string }{
+		{issuer, "subject-2", "laura-thiel-2"},
+		{"https://other.example", "subject-1", "laura-thiel-3"},
+		{issuer + "/", "subject-1", "laura-thiel-4"},
+	} {
+		if got, err := OIDCUser(root, tc.issuer, tc.subject, "laura.thiel"); err != nil || got != tc.want {
+			t.Errorf("%+v: %q, %v", tc, got, err)
+		}
+	}
+}
+
+func TestOIDCUserNeverAdoptsLeftoverFolder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(UserDir(root, "leo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OIDCUser(root, "https://identity.example", "s", "leo"); err != nil || got != "leo-2" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestOIDCUserNewAccountInvalidatesOldSessions(t *testing.T) {
+	root := t.TempDir()
+	const issuer = "https://identity.example"
+	if _, err := OIDCUser(root, issuer, "s", "leo"); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := LoadUsers(root)
+	if err := RemoveUser(root, "leo", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OIDCUser(root, issuer, "s", "leo"); err != nil || got != "leo" {
+		t.Fatalf("recreated = %q, %v", got, err)
+	}
+	second, _ := LoadUsers(root)
+	if first.Users["leo"].OIDC.ID == second.Users["leo"].OIDC.ID {
+		t.Fatal("recreated account reused the link ID, so old sessions stay valid")
+	}
+}
+
+func TestAccountName(t *testing.T) {
+	none := func(string) bool { return false }
+	for preferred, want := range map[string]string{
+		"leo":                   "leo",
+		"Laura.Thiel":           "laura-thiel",
+		"laura@example.com":     "laura",
+		"__x__":                 "x__",
+		"a  b":                  "a-b",
+		strings.Repeat("a", 70): strings.Repeat("a", 64),
+	} {
+		if got := accountName(preferred, "https://i", "s", none); got != want {
+			t.Errorf("accountName(%q) = %q, want %q", preferred, got, want)
+		}
+	}
+	// Unusable claims fall back to a stable hashed name.
+	for _, preferred := range []string{"", "@", "...", "日本"} {
+		got := accountName(preferred, "https://i", "s", none)
+		if !strings.HasPrefix(got, "user-") || len(got) != 13 || !ValidUsername(got) || got != accountName(preferred, "https://i", "s", none) {
+			t.Errorf("accountName(%q) = %q", preferred, got)
+		}
+	}
+	// Suffixes keep long names within the limit.
+	long := strings.Repeat("a", 64)
+	got := accountName(long, "https://i", "s", func(n string) bool { return n == long })
+	if got != strings.Repeat("a", 62)+"-2" || !ValidUsername(got) {
+		t.Errorf("suffixed long name = %q", got)
+	}
+}
+
+func TestOIDCUserValidation(t *testing.T) {
+	root := t.TempDir()
+	for _, issuer := range []string{"https://identity.example", "https://identity.example/path", "http://localhost:8080", "http://127.0.0.1:8080/path", "http://[::1]:8080"} {
+		if _, err := OIDCUser(root, issuer, "subject", "a"); err != nil {
+			t.Errorf("%q: %v", issuer, err)
+		}
+	}
+	for _, issuer := range []string{"", "identity.example", "https://", "http://identity.example", "http://localhost.example", "http://127.0.0.2", "http://[::2]", "ftp://localhost", "https://user@identity.example", "https://identity.example?query", "https://identity.example#fragment", "https://identity.example?", "https://identity.example#"} {
+		if _, err := OIDCUser(root, issuer, "subject", "a"); err == nil {
+			t.Errorf("accepted issuer %q", issuer)
+		}
+	}
+	if _, err := OIDCUser(root, "https://identity.example", "", "a"); err == nil {
+		t.Fatal("accepted empty subject")
+	}
+}
+
+func TestOIDCUserFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	const issuer = "https://identity.example"
+	if _, err := OIDCUser(root, issuer, "subject", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := LoadUsers(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Model an externally corrupted store with duplicate mappings.
+	store.Users["bob"] = store.Users["alice"]
 	if err := writeUsersLocked(root, store); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := FindOIDCUser(root, issuer, "subject"); err == nil || name != "" {
-		t.Fatalf("ambiguous lookup = %q, %v", name, err)
+	if name, err := OIDCUser(root, issuer, "subject", "alice"); err == nil || name != "" {
+		t.Fatalf("ambiguous identity = %q, %v", name, err)
 	}
-	if err := LinkUserOIDC(root, "alice", issuer, "subject"); err == nil {
-		t.Fatal("accepted duplicate even for an idempotent link")
-	}
-	if err := os.WriteFile(UsersPath(root), []byte("{"), 0600); err != nil {
+	if err := os.WriteFile(UsersPath(root), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if name, err := FindOIDCUser(root, issuer, "subject"); err == nil || name != "" {
-		t.Fatalf("corrupt lookup = %q, %v", name, err)
+	if name, err := OIDCUser(root, issuer, "other", "carol"); err == nil || name != "" {
+		t.Fatalf("corrupt store = %q, %v", name, err)
+	}
+}
+
+func TestMigrateUsers(t *testing.T) {
+	root := t.TempDir()
+	if unlinked, err := MigrateUsers(root); err != nil || unlinked != nil {
+		t.Fatalf("no users.json: %q, %v", unlinked, err)
+	}
+	old := `{"users":{
+  "leo":{"tokenHash":"sha256:aa","passwordHash":"pbkdf2-sha256:1$aa$bb","created":"2026-12-07T10:00:00Z","oidc":{"issuer":"https://i.example","subject":"s1","id":"x"}},
+  "bob":{"tokenHash":"sha256:bb","created":"2026-12-07T10:00:00Z"},
+  "amy":{"tokenHash":"sha256:cc","created":"2026-12-07T10:00:00Z"}}}`
+	if err := os.WriteFile(UsersPath(root), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlinked, err := MigrateUsers(root)
+	if err != nil || strings.Join(unlinked, ",") != "amy,bob" {
+		t.Fatalf("unlinked = %q, %v", unlinked, err)
+	}
+	if data, _ := os.ReadFile(UsersPath(root)); string(data) != old {
+		t.Fatal("users.json was rewritten while accounts were unlinked")
+	}
+
+	// Only the linked account remains, still carrying an old secret.
+	for _, secret := range []string{`"tokenHash":"sha256:aa"`, `"passwordHash":"pbkdf2-sha256:1$aa$bb"`} {
+		linkedOnly := `{"users":{"leo":{` + secret + `,"created":"2026-12-07T10:00:00Z","oidc":{"issuer":"https://i.example","subject":"s1","id":"x"}}}}`
+		if err := os.WriteFile(UsersPath(root), []byte(linkedOnly), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if unlinked, err := MigrateUsers(root); err != nil || unlinked != nil {
+			t.Fatalf("after removal: %q, %v", unlinked, err)
+		}
+		data, err := os.ReadFile(UsersPath(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "tokenHash") || strings.Contains(string(data), "passwordHash") {
+			t.Fatalf("secret kept: %s", data)
+		}
+		store, err := LoadUsers(root)
+		if err != nil || store.Users["leo"].OIDC == nil || store.Users["leo"].OIDC.Subject != "s1" || store.Users["leo"].Created.IsZero() {
+			t.Fatalf("leo = %+v, %v", store.Users["leo"], err)
+		}
+	}
+	if name, err := OIDCUser(root, "https://i.example", "s1", "someone-else"); err != nil || name != "leo" {
+		t.Fatalf("migrated account sign-in = %q, %v", name, err)
 	}
 }

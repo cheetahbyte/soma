@@ -87,7 +87,7 @@ func TestFormatting(t *testing.T) {
 func TestDashboardHandler(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"alice", "bob"} {
-		if _, err := AddUser(root, name); err != nil {
+		if _, err := AddTestUser(root, name); err != nil {
 			t.Fatal(err)
 		}
 	}

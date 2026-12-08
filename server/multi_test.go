@@ -40,18 +40,11 @@ func TestUserStoreLifecycle(t *testing.T) {
 		}
 	}
 
-	tok1, err := server.AddUser(root, "alice")
-	if err != nil {
-		t.Fatalf("AddUser(alice): %v", err)
+	if _, err := server.AddTestUser(root, "alice"); err != nil {
+		t.Fatalf("AddTestUser(alice): %v", err)
 	}
-	if len(tok1) != 64 {
-		t.Fatalf("token length = %d, want 64 hex chars", len(tok1))
-	}
-	if _, err := server.AddUser(root, "alice"); err == nil {
-		t.Fatal("duplicate AddUser(alice) succeeded, want error")
-	}
-	if _, err := server.AddUser(root, "bob"); err != nil {
-		t.Fatalf("AddUser(bob): %v", err)
+	if _, err := server.AddTestUser(root, "bob"); err != nil {
+		t.Fatalf("AddTestUser(bob): %v", err)
 	}
 
 	fi, err := os.Stat(server.UsersPath(root))
@@ -68,14 +61,6 @@ func TestUserStoreLifecycle(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].Name != "alice" || list[1].Name != "bob" {
 		t.Fatalf("ListUsers = %+v, want [alice bob]", list)
-	}
-
-	tok2, err := server.RotateUserToken(root, "alice")
-	if err != nil {
-		t.Fatalf("RotateUserToken: %v", err)
-	}
-	if tok2 == tok1 {
-		t.Fatal("rotated token matches previous token")
 	}
 
 	// Remove without purge keeps directory.
@@ -166,11 +151,11 @@ func TestMultiUserIsolationAndHotReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	aliceTok, err := server.AddUser(root, "alice")
+	aliceTok, err := server.AddTestUser(root, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bobTok, err := server.AddUser(root, "bob")
+	bobTok, err := server.AddTestUser(root, "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,16 +268,24 @@ func TestMultiUserIsolationAndHotReload(t *testing.T) {
 		t.Fatalf("wrong token status = %d, want 401", resp.StatusCode)
 	}
 
-	// 5. Hot reload: rotate Alice's token -> old token fails, new token succeeds.
+	// 5. Hot reload: revoke Alice's token and mint another -> old token fails, new token succeeds.
 	time.Sleep(10 * time.Millisecond) // ensure mtime advances on coarse filesystems
-	aliceTok2, err := server.RotateUserToken(root, "alice")
+	aliceDir := server.UserDir(root, "alice")
+	toks, err := server.ListTokens(aliceDir)
+	if err != nil || len(toks) != 1 {
+		t.Fatalf("alice tokens = %+v, %v", toks, err)
+	}
+	if err := server.RevokeToken(aliceDir, toks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	_, aliceTok2, err := server.MintToken(aliceDir, "test", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp = reqDo(http.MethodGet, "/v1/upstreams", aliceTok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("old rotated token status = %d, want 401", resp.StatusCode)
+		t.Fatalf("revoked token status = %d, want 401", resp.StatusCode)
 	}
 	aliceProv2 := makeClient(aliceTok2)
 	msgA2, err := aliceProv2.Stream(context.Background(), soma.Request{
@@ -315,5 +308,55 @@ func TestMultiUserIsolationAndHotReload(t *testing.T) {
 	var pe *soma.ProviderError
 	if !errors.As(err, &pe) || pe.Kind != soma.ErrAuth {
 		t.Fatalf("removed user error = %v, want ProviderError(ErrAuth)", err)
+	}
+}
+
+func TestMultiAuthenticationGuardsEveryRoute(t *testing.T) {
+	root := t.TempDir()
+	if _, err := server.AddTestUser(root, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	// A root token left in users.json by an earlier version grants nothing.
+	const oldRootToken = "old-root-token"
+	data, err := os.ReadFile(server.UsersPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte(`"created"`), []byte(`"tokenHash": "`+server.HashToken(oldRootToken)+`", "created"`), 1)
+	if err := os.WriteFile(server.UsersPath(root), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := server.NewMulti(server.MultiOptions{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Shutdown(context.Background())
+	ts := httptest.NewServer(m.Handler())
+	defer ts.Close()
+	for _, route := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/stream"},
+		{http.MethodGet, "/v1/info?upstream=test"},
+		{http.MethodPost, "/v1/endrun"},
+		{http.MethodPost, "/v1/abort"},
+		{http.MethodPut, "/v1/blobs/hash"},
+		{http.MethodGet, "/v1/usage"},
+		{http.MethodGet, "/v1/whoami"},
+		{http.MethodPost, "/v1/tokens"},
+	} {
+		for _, tok := range []string{"", "wrong", oldRootToken} {
+			req, _ := http.NewRequest(route.method, ts.URL+route.path, strings.NewReader(`{}`))
+			if tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			req.Header.Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("%s %s with %q: status %d", route.method, route.path, tok, resp.StatusCode)
+			}
+		}
 	}
 }

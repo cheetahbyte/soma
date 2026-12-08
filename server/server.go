@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,15 +33,12 @@ type Options struct {
 	ClaudeConfigDir     string
 	DisallowUserEnvKeys bool
 	User                string
-	Token               string
 	KeepAlive           time.Duration
 	Grace               time.Duration
 	BlobCacheBytes      int64
 	ArtifactCacheBytes  int64
 	UsageLogBytes       int64
 	Exporter            trace.Exporter // nil falls back to trace.DefaultExporter()
-
-	skipTokenCheck bool
 }
 
 type Server struct {
@@ -54,8 +50,6 @@ type Server struct {
 	blobs     *blobStore
 	artifacts *artifactStore
 	usage     *usageLog
-	tokens    *tokenCache
-	oauth     *oauthHandler
 
 	loadMu sync.Mutex
 	cfg    *config.Config
@@ -114,10 +108,9 @@ func load(o Options) (*config.Config, error) {
 	return cfg, nil
 }
 
+// New creates the server for one user root. It does no authentication:
+// Multi authenticates each request and routes it here.
 func New(o Options) (*Server, error) {
-	if !o.skipTokenCheck && o.Token == "" {
-		return nil, errors.New("soma: token is not set")
-	}
 	if o.Root == "" {
 		return nil, errors.New("soma: root is not set")
 	}
@@ -146,19 +139,8 @@ func New(o Options) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{o: o, cfg: cfg, stamp: st, mux: http.NewServeMux(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		blobs: newBlobStore(o.Root, o.BlobCacheBytes), artifacts: newArtifactStore(o.Root, o.ArtifactCacheBytes), usage: newUsageLog(o.Root, o.UsageLogBytes),
-		tokens: newTokenCache(), providers: map[string]soma.Provider{}, runs: map[runKey]*run{},
+		providers: map[string]soma.Provider{}, runs: map[runKey]*run{},
 		pending: map[runKey]bool{}, streams: map[string]*live{}}
-	if !o.skipTokenCheck {
-		s.oauth = newOAuthHandler(oauthBackend{
-			multiUser: false,
-			verify: func(_, secret string) (string, string, bool, error) {
-				if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(s.o.Token)) != 1 {
-					return "", "", false, nil
-				}
-				return s.o.User, s.o.Root, true, nil
-			},
-		})
-	}
 	s.mux.HandleFunc("POST /v1/stream", s.stream)
 	s.mux.HandleFunc("POST /v1/abort", s.abort)
 	s.mux.HandleFunc("POST /v1/endrun", s.endRun)
@@ -176,32 +158,9 @@ func New(o Options) (*Server, error) {
 	return s, nil
 }
 
-func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.handle) }
-
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 	w.Header().Set("Cache-Control", "no-store")
-	if !s.o.skipTokenCheck && s.oauth != nil && strings.HasPrefix(r.URL.Path, "/oauth/") {
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
-			writeError(w, http.StatusServiceUnavailable, false, errors.New("soma: server is shutting down"))
-			return
-		}
-		s.wg.Add(1)
-		s.mu.Unlock()
-		defer s.wg.Done()
-		s.oauth.ServeHTTP(w, r)
-		return
-	}
-	if !s.o.skipTokenCheck {
-		id, ok := s.authenticateSingleUser(r)
-		if !ok {
-			writeError(w, http.StatusUnauthorized, false, errors.New("soma: invalid server token"))
-			return
-		}
-		r = r.WithContext(withAuthIdentity(r.Context(), id))
-	}
 	protoHeader := r.Header.Get(wire.HeaderProtocol)
 	isMetaEndpoint := r.URL.Path == "/v1/whoami" || r.URL.Path == "/v1/tokens" || strings.HasPrefix(r.URL.Path, "/v1/tokens/")
 	if !isMetaEndpoint || protoHeader != "" {
@@ -229,33 +188,6 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	defer cancel()
 	s.mux.ServeHTTP(w, r.WithContext(ctx))
-}
-
-func (s *Server) authenticateSingleUser(r *http.Request) (authIdentity, bool) {
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || tok == "" {
-		return authIdentity{}, false
-	}
-	matched := false
-	var id authIdentity
-	if subtle.ConstantTimeCompare([]byte(tok), []byte(s.o.Token)) == 1 {
-		matched = true
-		id = authIdentity{User: s.o.User, Client: "root"}
-	}
-	want := []byte(HashToken(tok))
-	now := time.Now()
-	if toks, err := s.tokens.load(s.o.Root); err == nil {
-		for _, ct := range toks {
-			if !ct.Active(now) || ct.TokenHash == "" {
-				continue
-			}
-			if subtle.ConstantTimeCompare([]byte(ct.TokenHash), want) == 1 {
-				matched = true
-				id = authIdentity{User: s.o.User, Client: ct.Client, TokenID: ct.ID}
-			}
-		}
-	}
-	return id, matched
 }
 
 // config reloads changed configuration and refreshes opted-in model data when

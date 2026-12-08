@@ -32,12 +32,12 @@ import (
 
 func serveRoot(t *testing.T, root string, o server.Options) *gateway {
 	t.Helper()
-	o.Root, o.Token = root, token
+	o.Root = root
 	s, err := server.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := httptest.NewServer(s.Handler())
+	h := httptest.NewServer(server.TokenHandler(s, token))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
