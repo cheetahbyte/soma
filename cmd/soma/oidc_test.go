@@ -176,6 +176,9 @@ func TestOIDCLoginToExistingAccount(t *testing.T) {
 		t.Fatal("missing protected session cookie")
 	}
 	resp = f.request(t, "GET", returnTo, nil, session)
+	if policy := resp.Header.Get("Referrer-Policy"); policy != "same-origin" {
+		t.Fatalf("consent referrer policy %q would suppress the browser form's Origin header", policy)
+	}
 	page, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "leo") || strings.Contains(string(page), `type="password"`) {
 		t.Fatalf("consent did not use linked local account: %s", page)
