@@ -47,6 +47,12 @@ func TestBuildDashboard(t *testing.T) {
 	if len(d.Models) != 2 || d.Models[0].Model != "sol" || d.Models[1].Failed != 1 || d.Models[1].CacheHit != "50%" || d.Models[1].TTFT95 != "800 ms" {
 		t.Errorf("models = %+v", d.Models)
 	}
+	if d.Models[0].FailRate != "—" || d.Models[0].Alarm || d.Models[1].FailRate != "50.0%" || !d.Models[1].Alarm {
+		t.Errorf("failure rates = %+v", d.Models)
+	}
+	if ticks := d.Chart.YTicks; len(ticks) != 3 || ticks[1].Label != "$20" || ticks[2].Label != "$40" {
+		t.Errorf("y ticks = %+v", ticks)
+	}
 	if len(d.Chart.Bars) != 7 || len(d.Chart.Bars[6].Segs) != 1 || len(d.Chart.Bars[3].Segs) != 1 {
 		t.Errorf("bars = %+v", d.Chart.Bars)
 	}
@@ -120,7 +126,7 @@ func TestDashboardHandler(t *testing.T) {
 		t.Fatalf("signed in: %d %s", rec.Code, rec.Body)
 	}
 	body := rec.Body.String()
-	for _, s := range []string{"Signed in as alice.", `href="?days=7" aria-current="page"`, "<td>m</td>", "$1.50", "<title>bob · "} {
+	for _, s := range []string{"Signed in as alice.", `href="?days=7" aria-current="page"`, "<td>m<span class=\"up\">chatgpt</span></td>", "$1.50", "<title>bob · "} {
 		if !strings.Contains(body, s) {
 			t.Errorf("body lacks %q", s)
 		}

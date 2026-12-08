@@ -28,16 +28,16 @@ var dashRanges = []int{7, 30, 90}
 
 const defaultDashDays = 30
 
-// Bar chart geometry, in SVG user units.
+// Bar chart geometry: x runs in percent of the plot's width, so the chart
+// stretches to any screen; y in pixels, so its height and text stay put.
 const (
-	chartLeft = 64.0
-	chartW    = 736.0
-	chartTop  = 8.0
-	chartH    = 180.0
+	chartTop = 8.0
+	chartH   = 180.0
 )
 
-// Readable on light and dark backgrounds.
-var palette = []string{"#2563eb", "#d97706", "#059669", "#db2777", "#7c3aed", "#0891b2", "#65a30d", "#dc2626"}
+// Readable on light and dark backgrounds, at even lightness so no person
+// shouts louder than another.
+var palette = []string{"#5b7cf0", "#e3a148", "#3fae8c", "#e06c9f", "#9a7cf0", "#4aaecb", "#8cb04a", "#e2735a"}
 
 //go:embed dashboard.html
 var dashboardHTML string
@@ -45,17 +45,16 @@ var dashboardHTML string
 var dashboardTmpl = template.Must(template.New("dashboard").Parse(dashboardHTML))
 
 type dashboard struct {
-	Viewer  string
-	Days    int
-	Ranges  []dashRange
-	Period  string
-	Tiles   []dashTile
-	Metric  string // "cost" or "tokens"
-	Chart   *dashChart
-	People  []dashPerson
-	Models  []dashModel
-	Notes   []string
-	Compare string
+	Viewer string
+	Days   int
+	Ranges []dashRange
+	Period string
+	Tiles  []dashTile
+	Metric string // "cost" or "tokens"
+	Chart  *dashChart
+	People []dashPerson
+	Models []dashModel
+	Notes  []string
 }
 
 type dashRange struct {
@@ -76,8 +75,9 @@ type dashSeg struct {
 }
 
 type dashBar struct {
-	X, W float64
-	Segs []dashSeg
+	X, W, SlotX, SlotW float64
+	Title              string
+	Segs               []dashSeg
 }
 
 type dashChart struct {
@@ -92,8 +92,9 @@ type dashPerson struct {
 }
 
 type dashModel struct {
-	Upstream, Model, Requests, Tokens, Cost, CacheHit, TTFT50, TTFT95 string
-	Failed                                                            int
+	Upstream, Model, Requests, Tokens, Cost, CacheHit, TTFT50, TTFT95, FailRate string
+	Failed                                                                      int
+	Alarm                                                                       bool // failure rate of 5% or more
 }
 
 // tally accumulates the usage of one slice of entries.
@@ -153,9 +154,8 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) 
 	prevStart := start.AddDate(0, 0, -days)
 
 	dash := dashboard{
-		Days:    days,
-		Period:  start.Format("2 Jan") + " – " + end.AddDate(0, 0, -1).Format("2 Jan 2006"),
-		Compare: fmt.Sprintf("Changes compare with the %d days before.", days),
+		Days:   days,
+		Period: start.Format("2 Jan") + " – " + end.AddDate(0, 0, -1).Format("2 Jan 2006"),
 	}
 	for _, r := range dashRanges {
 		dash.Ranges = append(dash.Ranges, dashRange{Days: r, Active: r == days})
@@ -226,10 +226,18 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) 
 		}
 		return strings.Compare(a, b)
 	})
+	// Colors follow the roster, not the ranking, so a person keeps theirs.
+	roster := make([]string, 0, len(logs))
+	for n := range logs {
+		roster = append(roster, n)
+	}
+	slices.Sort(roster)
 	colors := map[string]string{}
-	for i, n := range names {
-		p := people[n]
+	for i, n := range roster {
 		colors[n] = palette[i%len(palette)]
+	}
+	for _, n := range names {
+		p := people[n]
 		share := 0.0
 		if w := weight(&cur); w > 0 {
 			share = weight(p) / w * 100
@@ -267,7 +275,11 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) 
 		t := models[k]
 		row := dashModel{
 			Upstream: k[0], Model: k[1], Requests: grouped(float64(t.requests)), Failed: t.failed,
-			Tokens: compact(t.tokens), Cost: money(t.cost), CacheHit: "—", TTFT50: "—", TTFT95: "—",
+			Tokens: compact(t.tokens), Cost: money(t.cost), CacheHit: "—", TTFT50: "—", TTFT95: "—", FailRate: "—",
+		}
+		if t.failed > 0 {
+			rate := float64(t.failed) / float64(t.requests) * 100
+			row.FailRate, row.Alarm = fmt.Sprintf("%.1f%%", rate), rate >= 5
 		}
 		if h, ok := t.cacheHit(); ok {
 			row.CacheHit = fmt.Sprintf("%.0f%%", h)
@@ -295,11 +307,15 @@ func tiles(cur, prev *tally) []dashTile {
 		if p == 0 {
 			return "", ""
 		}
-		ch := (c - p) / p * 100
+		ch := math.Round((c - p) / p * 100)
+		if ch == 0 {
+			return "0%", ""
+		}
+		// Small swings are noise, not news.
 		tone := ""
-		if math.Abs(ch) >= 1 && (ch < 0) == lowerIsBetter {
+		if math.Abs(ch) >= 5 && (ch < 0) == lowerIsBetter {
 			tone = "good"
-		} else if math.Abs(ch) >= 1 {
+		} else if math.Abs(ch) >= 5 {
 			tone = "bad"
 		}
 		return signed(fmt.Sprintf("%+.0f%%", ch)), tone
@@ -318,8 +334,11 @@ func tiles(cur, prev *tally) []dashTile {
 	if h, ok := cur.cacheHit(); ok {
 		t[3].Value = fmt.Sprintf("%.0f%%", h)
 		if ph, ok := prev.cacheHit(); ok {
-			diff := h - ph
+			diff := math.Round((h-ph)*10) / 10
 			t[3].Delta = signed(fmt.Sprintf("%+.1f pts", diff))
+			if diff == 0 {
+				t[3].Delta = "0 pts"
+			}
 			if diff >= 1 {
 				t[3].Tone = "good"
 			} else if diff <= -1 {
@@ -348,11 +367,14 @@ func barChart(start time.Time, days int, names []string, colors map[string]strin
 	}
 	top, ticks := yAxis(slices.Max(totals), format)
 	c := &dashChart{YTicks: ticks}
-	slot := chartW / float64(days)
+	slot := 100 / float64(days)
 	every := int(math.Ceil(float64(days) / 8))
+	w := min(slot*0.62, 3.5)
 	for i := range days {
 		day := start.AddDate(0, 0, i)
-		bar := dashBar{X: chartLeft + float64(i)*slot + slot*0.15, W: slot * 0.7}
+		slotX := float64(i) * slot
+		bar := dashBar{X: slotX + (slot-w)/2, W: w, SlotX: slotX, SlotW: slot,
+			Title: day.Format("Mon 2 Jan") + ": " + format(totals[i])}
 		base := chartTop + chartH
 		for _, n := range names {
 			v := perDay[n][i]
@@ -361,7 +383,11 @@ func barChart(start time.Time, days int, names []string, colors map[string]strin
 			}
 			h := v / top * chartH
 			base -= h
-			bar.Segs = append(bar.Segs, dashSeg{Y: base, H: h, Color: colors[n],
+			gap := 0.0 // a hairline between stacked segments
+			if h > 2 {
+				gap = 1
+			}
+			bar.Segs = append(bar.Segs, dashSeg{Y: base + gap, H: h - gap, Color: colors[n],
 				Title: fmt.Sprintf("%s · %s: %s", n, day.Format("Mon 2 Jan"), format(v))})
 		}
 		c.Bars = append(c.Bars, bar)
@@ -376,12 +402,12 @@ func barChart(start time.Time, days int, names []string, colors map[string]strin
 	return c
 }
 
-// yAxis picks a round top at or above max and ticks from zero to it.
+// yAxis scales the chart just above max and puts round ticks below it.
 func yAxis(max float64, label func(float64) string) (float64, []dashTick) {
 	if max <= 0 {
 		max = 1
 	}
-	raw := max / 4
+	raw := max / 3
 	exp := math.Pow(10, math.Floor(math.Log10(raw)))
 	step := 10 * exp
 	for _, f := range []float64{1, 2, 2.5, 5} {
@@ -390,10 +416,14 @@ func yAxis(max float64, label func(float64) string) (float64, []dashTick) {
 			break
 		}
 	}
-	top := math.Ceil(max/step) * step
+	top := max * 1.08
 	var ticks []dashTick
-	for v := 0.0; v <= top+step/2; v += step {
-		ticks = append(ticks, dashTick{Pos: chartTop + chartH - v/top*chartH, Label: label(v)})
+	for v := 0.0; v <= top; v += step {
+		s := label(v)
+		if v == math.Trunc(v) {
+			s = strings.TrimSuffix(s, ".00") // $10, not $10.00
+		}
+		ticks = append(ticks, dashTick{Pos: chartTop + chartH - v/top*chartH, Label: s})
 	}
 	return top, ticks
 }

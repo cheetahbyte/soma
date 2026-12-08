@@ -6,107 +6,155 @@
 <meta name="color-scheme" content="light dark">
 <title>Soma — Usage</title>
 <style>
-  :root { --bg: #fafafa; --card: #fff; --fg: #111; --muted: #6b6b6b; --line: #e6e6e6; --soft: #f3f3f3; --good: #15803d; --bad: #b91c1c; }
+  :root {
+    --bg: #fff; --fg: #0a0a0a; --muted: #737373; --line: #ebebeb; --soft: #f4f4f4; --pill: #fff;
+    --good: #15803d; --bad: #dc2626;
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #0b0b0b; --card: #151515; --fg: #ededed; --muted: #9b9b9b; --line: #2a2a2a; --soft: #1e1e1e; --good: #4ade80; --bad: #f87171; }
+    :root { --bg: #0a0a0a; --fg: #ededed; --muted: #8f8f8f; --line: #262626; --soft: #1c1c1c; --pill: #2a2a2a; --good: #4ade80; --bad: #f87171; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
-  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; }
-  h1 { font-size: 1.25rem; font-weight: 600; margin: 0; }
-  h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 12px; }
-  .sub { color: var(--muted); margin: 2px 0 0; }
-  nav { display: flex; background: var(--soft); border-radius: 8px; padding: 3px; }
-  nav a { color: var(--muted); text-decoration: none; padding: 4px 12px; border-radius: 6px; }
-  nav a[aria-current] { background: var(--card); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
-  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-top: 24px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
-  section.card { margin-top: 16px; }
-  .tile .label { color: var(--muted); font-size: 0.85rem; }
-  .tile .value { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; letter-spacing: -0.01em; }
-  .tile .delta { font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.3em; }
-  .good { color: var(--good) !important; }
-  .bad { color: var(--bad) !important; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); margin: -4px 0 8px; }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
-  svg { display: block; width: 100%; height: auto; }
-  svg text { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
-  svg .grid { stroke: var(--line); }
-  .scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 0.85rem; padding: 0 12px 8px 0; white-space: nowrap; }
-  td { padding: 8px 12px 8px 0; border-top: 1px solid var(--line); white-space: nowrap; }
-  th.n, td.n { text-align: right; }
-  td .who { display: inline-flex; align-items: center; gap: 8px; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 1080px; margin: 0 auto; padding: 56px 24px 72px; }
+  .num, table, .chart { font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
-  .share { display: flex; align-items: center; gap: 8px; min-width: 140px; }
-  .share .track { flex: 1; height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; }
-  .share .fill { height: 100%; border-radius: 3px; }
-  .empty { color: var(--muted); padding: 24px 0; text-align: center; }
-  footer { color: var(--muted); font-size: 0.85rem; margin-top: 24px; }
+  .good, .summary .good { color: var(--good); }
+  .bad, .summary .bad { color: var(--bad); }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  h1 span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+  nav { display: flex; gap: 2px; background: var(--soft); border-radius: 9px; padding: 3px; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 3px 11px; border-radius: 6px; transition: color 120ms; }
+  nav a:hover { color: var(--fg); }
+  nav a[aria-current] { background: var(--pill); color: var(--fg); font-weight: 500; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06); }
+
+  /* Each stat is a column of label, value, delta; rows share baselines. */
+  .summary { display: grid; grid-template-columns: 1.7fr repeat(4, 1fr); grid-template-rows: repeat(3, auto); grid-auto-flow: column; align-items: baseline; column-gap: 24px; margin-top: 56px; }
+  .stat { display: contents; }
+  .label { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .value { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; }
+  .delta { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .hero .value { font-size: 48px; font-weight: 500; letter-spacing: -0.035em; }
+
+  section { margin-top: 56px; }
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; margin-bottom: 16px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+  .legend span, .who { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+  .chart { position: relative; padding-left: 44px; font-size: 11px; color: var(--muted); }
+  .ticks span { position: absolute; left: 0; transform: translateY(-50%); }
+  .plot { display: block; width: 100%; height: 188px; overflow: visible; }
+  .plot line { stroke: var(--line); stroke-dasharray: 2 3; }
+  .plot line.base { stroke-dasharray: none; }
+  .bar .hit { fill: transparent; }
+  .bars:hover .bar { opacity: 0.35; }
+  .bars .bar:hover { opacity: 1; }
+  .bar { transition: opacity 120ms; }
+  .xl { position: relative; height: 16px; margin-top: 8px; }
+  .xl span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .xl span:last-child { left: auto !important; right: 0; transform: none; }
+
+  /* Both tables share the first four column widths, so Cost lines up. */
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 0 16px 10px 0; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  th:last-child, td:last-child { padding-right: 0; }
+  tr:last-child td { border-bottom: 0; }
+  th.n, td.n { text-align: right; }
+  .c1 { width: 30%; } .c10 { width: 10%; } .c8 { width: 8%; } .c12 { width: 12%; } .c15 { width: 15%; }
+  .share { display: flex; align-items: center; gap: 12px; }
+  .share .track { flex: 1; height: 4px; background: var(--soft); border-radius: 2px; overflow: hidden; }
+  .share .fill { height: 100%; border-radius: 2px; }
+  .share span { width: 4ch; text-align: right; color: var(--muted); }
+  .up { color: var(--muted); font-size: 12px; margin-left: 8px; }
+
+  .empty { color: var(--muted); margin-top: 96px; text-align: center; }
+  footer { color: var(--muted); font-size: 12px; margin-top: 72px; }
   footer p { margin: 2px 0; }
-  @media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+
+  @media (max-width: 760px) {
+    main { padding-top: 32px; }
+    .summary { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: none; grid-auto-flow: row; gap: 28px 24px; margin-top: 40px; }
+    .stat { display: block; }
+    .hero { grid-column: span 2; }
+    section { margin-top: 48px; }
+    .chart { padding-left: 36px; }
+    .xl span:nth-last-child(even) { display: none; }
+    table { table-layout: auto; }
+    th, td { width: auto !important; }
+    .opt { display: none; }
+    .share .track { display: none; }
+    th.sh, td.sh { text-align: right; padding-right: 0; }
+    nav a { padding: 10px 14px; }
+    .share { justify-content: flex-end; }
+    .up { display: block; margin-left: 0; }
+  }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div>
-      <h1>Usage</h1>
-      <p class="sub">{{.Period}} · every user on this instance</p>
-    </div>
+    <h1>Usage<span>{{.Period}}</span></h1>
     <nav>{{range .Ranges}}<a href="?days={{.Days}}"{{if .Active}} aria-current="page"{{end}}>{{.Days}} days</a>{{end}}</nav>
   </header>
 
-  <div class="tiles">
-    {{range .Tiles}}<div class="card tile"><div class="label">{{.Label}}</div><div class="value">{{.Value}}</div><div class="delta {{.Tone}}">{{.Delta}}</div></div>{{end}}
+  {{if .People}}
+  <div class="summary num">
+    {{with index .Tiles 0}}<div class="stat hero"><div class="label">Estimated cost</div><div class="value">{{.Value}}</div><div class="delta"><span class="{{.Tone}}">{{.Delta}}</span>{{if .Delta}} vs previous {{$.Days}} days{{end}}&#8203;</div></div>{{end}}
+    {{range slice .Tiles 1}}<div class="stat"><div class="label">{{.Label}}</div><div class="value">{{.Value}}</div><div class="delta {{.Tone}}">{{.Delta}}&#8203;</div></div>{{end}}
   </div>
 
-  <section class="card">
-    <h2>Daily {{.Metric}} by person</h2>
+  <section>
+    <div class="head">
+      <h2>Daily {{.Metric}}</h2>
+      <div class="legend">{{range .People}}<span><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span>{{end}}</div>
+    </div>
     {{with .Chart}}
-    <div class="legend">{{range $.People}}<span><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span>{{end}}</div>
-    <svg viewBox="0 0 824 212" role="img" aria-label="Daily {{$.Metric}} by person">
-      {{range .YTicks}}<line class="grid" x1="64" x2="800" y1="{{printf "%.1f" .Pos}}" y2="{{printf "%.1f" .Pos}}"/><text x="56" y="{{printf "%.1f" .Pos}}" dy="4" text-anchor="end">{{.Label}}</text>{{end}}
-      {{range .Bars}}{{$b := .}}{{range .Segs}}<rect x="{{printf "%.1f" $b.X}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" $b.W}}" height="{{printf "%.1f" .H}}" fill="{{.Color}}"><title>{{.Title}}</title></rect>{{end}}{{end}}
-      {{range .XLabels}}<text x="{{printf "%.1f" .Pos}}" y="206" text-anchor="middle">{{.Label}}</text>{{end}}
-    </svg>
-    {{else}}<div class="empty">No usage in this period.</div>{{end}}
+    <div class="chart">
+      <div class="ticks" aria-hidden="true">{{range .YTicks}}<span style="top: {{printf "%.1f" .Pos}}px">{{.Label}}</span>{{end}}</div>
+      <svg class="plot" role="img" aria-label="Daily {{$.Metric}} by person">
+        {{range $i, $t := .YTicks}}<line{{if eq $i 0}} class="base"{{end}} x1="0" x2="100%" y1="{{printf "%.1f" .Pos}}" y2="{{printf "%.1f" .Pos}}"/>{{end}}
+        <g class="bars">{{range .Bars}}{{$b := .}}<g class="bar"><rect class="hit" x="{{printf "%.2f" .SlotX}}%" y="0" width="{{printf "%.2f" .SlotW}}%" height="100%"><title>{{.Title}}</title></rect>{{range .Segs}}<rect x="{{printf "%.2f" $b.X}}%" y="{{printf "%.1f" .Y}}" width="{{printf "%.2f" $b.W}}%" height="{{printf "%.1f" .H}}" fill="{{.Color}}"><title>{{.Title}}</title></rect>{{end}}</g>{{end}}</g>
+      </svg>
+      <div class="xl" aria-hidden="true">{{range .XLabels}}<span style="left: {{printf "%.2f" .Pos}}%">{{.Label}}</span>{{end}}</div>
+    </div>
+    {{end}}
   </section>
 
-  <section class="card">
-    <h2>People</h2>
-    {{if .People}}
+  <section>
+    <div class="head"><h2>People</h2></div>
     <div class="scroll"><table>
-      <tr><th>Person</th><th class="n">Requests</th><th class="n">Tokens</th><th class="n">Cost</th><th>Share of {{.Metric}}</th><th>Last active</th></tr>
-      {{range .People}}<tr>
+      <thead><tr><th class="c1">Person</th><th class="n c10">Cost</th><th class="n c10">Tokens</th><th class="n c10">Requests</th><th class="sh">Share of {{.Metric}}</th><th class="n c15 opt">Last active</th></tr></thead>
+      <tbody>{{range .People}}<tr>
         <td><span class="who"><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span></td>
-        <td class="n">{{.Requests}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td>
-        <td><div class="share"><div class="track"><div class="fill" style="width: {{printf "%.1f" .Share}}%; background: {{.Color}}"></div></div><span class="muted">{{printf "%.0f" .Share}}%</span></div></td>
-        <td class="muted">{{.LastActive}}</td>
-      </tr>{{end}}
+        <td class="n">{{.Cost}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Requests}}</td>
+        <td class="sh"><div class="share"><div class="track"><div class="fill" style="width: {{printf "%.1f" .Share}}%; background: {{.Color}}"></div></div><span>{{printf "%.0f" .Share}}%</span></div></td>
+        <td class="n muted opt">{{.LastActive}}</td>
+      </tr>{{end}}</tbody>
     </table></div>
-    {{else}}<div class="empty">Nobody used soma in this period.</div>{{end}}
   </section>
 
-  <section class="card">
-    <h2>Models</h2>
-    {{if .Models}}
+  <section>
+    <div class="head"><h2>Models</h2></div>
     <div class="scroll"><table>
-      <tr><th>Upstream</th><th>Model</th><th class="n">Requests</th><th class="n">Tokens</th><th class="n">Cost</th><th class="n">Cache hit</th><th class="n">First token p50</th><th class="n">p95</th><th class="n">Failed</th></tr>
-      {{range .Models}}<tr>
-        <td class="muted">{{.Upstream}}</td><td>{{.Model}}</td>
-        <td class="n">{{.Requests}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td><td class="n">{{.CacheHit}}</td>
-        <td class="n">{{.TTFT50}}</td><td class="n">{{.TTFT95}}</td><td class="n{{if .Failed}} bad{{else}} muted{{end}}">{{.Failed}}</td>
-      </tr>{{end}}
+      <thead><tr><th class="c1">Model</th><th class="n c10">Cost</th><th class="n c10">Tokens</th><th class="n c10 opt">Requests</th><th class="n c10 opt">Cache hit</th><th class="n opt">First token p50</th><th class="n c8 opt">p95</th><th class="n c10">Failed</th></tr></thead>
+      <tbody>{{range .Models}}<tr>
+        <td>{{.Model}}<span class="up">{{.Upstream}}</span></td>
+        <td class="n">{{.Cost}}</td><td class="n">{{.Tokens}}</td><td class="n opt">{{.Requests}}</td><td class="n opt">{{.CacheHit}}</td>
+        <td class="n opt">{{.TTFT50}}</td><td class="n opt">{{.TTFT95}}</td><td class="n {{if .Alarm}}bad{{else}}muted{{end}}">{{.FailRate}}</td>
+      </tr>{{end}}</tbody>
     </table></div>
-    {{else}}<div class="empty">No models used in this period.</div>{{end}}
   </section>
+  {{else}}
+  <p class="empty">No usage in the last {{.Days}} days.</p>
+  {{end}}
 
   <footer>
-    <p>{{.Compare}} Costs are list-price estimates; subscriptions are billed differently. Times are server time.</p>
+    <p>Costs are list-price estimates; subscriptions are billed differently. Times are server time.</p>
     {{range .Notes}}<p>{{.}}</p>{{end}}
     <p>Signed in as {{.Viewer}}.</p>
   </footer>
