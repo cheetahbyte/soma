@@ -1,0 +1,516 @@
+package server
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cheetahbyte/soma"
+	"github.com/cheetahbyte/soma/wire"
+)
+
+// DashboardPath serves the instance usage dashboard to signed-in browsers.
+const DashboardPath = "/dashboard"
+
+var dashRanges = []int{7, 30, 90}
+
+const defaultDashDays = 30
+
+// Bar chart geometry, in SVG user units.
+const (
+	chartLeft = 64.0
+	chartW    = 736.0
+	chartTop  = 8.0
+	chartH    = 180.0
+)
+
+// Readable on light and dark backgrounds.
+var palette = []string{"#2563eb", "#d97706", "#059669", "#db2777", "#7c3aed", "#0891b2", "#65a30d", "#dc2626"}
+
+//go:embed dashboard.html
+var dashboardHTML string
+
+var dashboardTmpl = template.Must(template.New("dashboard").Parse(dashboardHTML))
+
+type dashboard struct {
+	Viewer  string
+	Days    int
+	Ranges  []dashRange
+	Period  string
+	Tiles   []dashTile
+	Metric  string // "cost" or "tokens"
+	Chart   *dashChart
+	People  []dashPerson
+	Models  []dashModel
+	Notes   []string
+	Compare string
+}
+
+type dashRange struct {
+	Days   int
+	Active bool
+}
+
+type dashTile struct{ Label, Value, Delta, Tone string }
+
+type dashTick struct {
+	Pos   float64
+	Label string
+}
+
+type dashSeg struct {
+	Y, H         float64
+	Color, Title string
+}
+
+type dashBar struct {
+	X, W float64
+	Segs []dashSeg
+}
+
+type dashChart struct {
+	Bars    []dashBar
+	YTicks  []dashTick
+	XLabels []dashTick
+}
+
+type dashPerson struct {
+	Name, Color, Requests, Tokens, Cost, LastActive string
+	Share                                           float64
+}
+
+type dashModel struct {
+	Upstream, Model, Requests, Tokens, Cost, CacheHit, TTFT50, TTFT95 string
+	Failed                                                            int
+}
+
+// tally accumulates the usage of one slice of entries.
+type tally struct {
+	requests, failed           int
+	tokens, cost               float64
+	input, cacheRead, cacheAll float64
+	ttfts                      []int64
+	last                       time.Time
+}
+
+func (t *tally) add(e wire.UsageEntry) {
+	u := e.Usage
+	t.requests++
+	t.tokens += float64(u.Input + u.Output + u.CacheRead + u.CacheWrite)
+	t.cost += u.Cost
+	t.cacheRead += float64(u.CacheRead)
+	t.cacheAll += float64(u.Input + u.CacheRead + u.CacheWrite)
+	if e.StopReason == soma.StopAborted || e.StopReason == soma.StopError {
+		t.failed++
+	}
+	if e.TTFTMS > 0 {
+		t.ttfts = append(t.ttfts, e.TTFTMS)
+	}
+	if e.Time.After(t.last) {
+		t.last = e.Time
+	}
+}
+
+// cacheHit is the share of input tokens read from the cache; ok is false
+// without input.
+func (t *tally) cacheHit() (float64, bool) {
+	if t.cacheAll == 0 {
+		return 0, false
+	}
+	return t.cacheRead / t.cacheAll * 100, true
+}
+
+// ttft returns the p-th percentile time to first token by nearest rank.
+func (t *tally) ttft(p float64) (int64, bool) {
+	if len(t.ttfts) == 0 {
+		return 0, false
+	}
+	s := slices.Clone(t.ttfts)
+	slices.Sort(s)
+	i := int(math.Ceil(p/100*float64(len(s)))) - 1
+	return s[max(i, 0)], true
+}
+
+// buildDashboard summarizes every user's usage log over the days calendar
+// days ending today, in now's location, against the days before them.
+func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) dashboard {
+	loc := now.Location()
+	y, m, d := now.Date()
+	end := time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	start := end.AddDate(0, 0, -days)
+	prevStart := start.AddDate(0, 0, -days)
+
+	dash := dashboard{
+		Days:    days,
+		Period:  start.Format("2 Jan") + " – " + end.AddDate(0, 0, -1).Format("2 Jan 2006"),
+		Compare: fmt.Sprintf("Changes compare with the %d days before.", days),
+	}
+	for _, r := range dashRanges {
+		dash.Ranges = append(dash.Ranges, dashRange{Days: r, Active: r == days})
+	}
+
+	var cur, prev tally
+	people := map[string]*tally{}
+	daily := map[string][]float64{} // per person, tokens and cost per day
+	dailyCost := map[string][]float64{}
+	models := map[[2]string]*tally{}
+	for name, entries := range logs {
+		var first wire.UsageEntry
+		for _, e := range entries {
+			if first.Seq == 0 || e.Seq < first.Seq {
+				first = e
+			}
+			t := e.Time.In(loc)
+			switch {
+			case !t.Before(start) && t.Before(end):
+				cur.add(e)
+				if people[name] == nil {
+					people[name] = &tally{}
+					daily[name] = make([]float64, days)
+					dailyCost[name] = make([]float64, days)
+				}
+				people[name].add(e)
+				i := dayIndex(start, t, days)
+				daily[name][i] += float64(e.Usage.Input + e.Usage.Output + e.Usage.CacheRead + e.Usage.CacheWrite)
+				dailyCost[name][i] += e.Usage.Cost
+				k := [2]string{e.Upstream, e.Model}
+				if models[k] == nil {
+					models[k] = &tally{}
+				}
+				models[k].add(e)
+			case !t.Before(prevStart) && t.Before(start):
+				prev.add(e)
+			}
+		}
+		// A log that no longer starts at seq 1 was trimmed.
+		if first.Seq > 1 && first.Time.After(prevStart) {
+			dash.Notes = append(dash.Notes, fmt.Sprintf("%s's log only reaches back to %s.", name, first.Time.In(loc).Format("2 Jan 15:04")))
+		}
+	}
+	slices.Sort(dash.Notes)
+
+	dash.Tiles = tiles(&cur, &prev)
+
+	names := make([]string, 0, len(people))
+	for n := range people {
+		names = append(names, n)
+	}
+	dash.Metric = "cost"
+	if cur.cost == 0 {
+		dash.Metric = "tokens"
+	}
+	weight := func(t *tally) float64 {
+		if dash.Metric == "cost" {
+			return t.cost
+		}
+		return t.tokens
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if wa, wb := weight(people[a]), weight(people[b]); wa != wb {
+			if wa > wb {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	colors := map[string]string{}
+	for i, n := range names {
+		p := people[n]
+		colors[n] = palette[i%len(palette)]
+		share := 0.0
+		if w := weight(&cur); w > 0 {
+			share = weight(p) / w * 100
+		}
+		dash.People = append(dash.People, dashPerson{
+			Name: n, Color: colors[n], Requests: grouped(float64(p.requests)),
+			Tokens: compact(p.tokens), Cost: money(p.cost), Share: share,
+			LastActive: p.last.In(loc).Format("2 Jan 15:04"),
+		})
+	}
+
+	if len(names) > 0 {
+		perDay := daily
+		format := compact
+		if dash.Metric == "cost" {
+			perDay, format = dailyCost, money
+		}
+		dash.Chart = barChart(start, days, names, colors, perDay, format)
+	}
+
+	keys := make([][2]string, 0, len(models))
+	for k := range models {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b [2]string) int {
+		if wa, wb := weight(models[a]), weight(models[b]); wa != wb {
+			if wa > wb {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a[0]+"/"+a[1], b[0]+"/"+b[1])
+	})
+	for _, k := range keys {
+		t := models[k]
+		row := dashModel{
+			Upstream: k[0], Model: k[1], Requests: grouped(float64(t.requests)), Failed: t.failed,
+			Tokens: compact(t.tokens), Cost: money(t.cost), CacheHit: "—", TTFT50: "—", TTFT95: "—",
+		}
+		if h, ok := t.cacheHit(); ok {
+			row.CacheHit = fmt.Sprintf("%.0f%%", h)
+		}
+		if v, ok := t.ttft(50); ok {
+			row.TTFT50 = duration(v)
+		}
+		if v, ok := t.ttft(95); ok {
+			row.TTFT95 = duration(v)
+		}
+		dash.Models = append(dash.Models, row)
+	}
+	return dash
+}
+
+func dayIndex(start, t time.Time, days int) int {
+	y, m, d := t.Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, t.Location())
+	// Round, so a day of 23 or 25 hours still counts as one.
+	return min(int(math.Round(day.Sub(start).Hours()/24)), days-1)
+}
+
+func tiles(cur, prev *tally) []dashTile {
+	pct := func(c, p float64, lowerIsBetter bool) (string, string) {
+		if p == 0 {
+			return "", ""
+		}
+		ch := (c - p) / p * 100
+		tone := ""
+		if math.Abs(ch) >= 1 && (ch < 0) == lowerIsBetter {
+			tone = "good"
+		} else if math.Abs(ch) >= 1 {
+			tone = "bad"
+		}
+		return signed(fmt.Sprintf("%+.0f%%", ch)), tone
+	}
+	t := []dashTile{
+		{Label: "Cost", Value: money(cur.cost)},
+		{Label: "Tokens", Value: compact(cur.tokens)},
+		{Label: "Requests", Value: grouped(float64(cur.requests))},
+		{Label: "Cache hit", Value: "—"},
+		{Label: "First token, median", Value: "—"},
+	}
+	// Cost, tokens, and requests going up is neither good nor bad.
+	t[0].Delta, _ = pct(cur.cost, prev.cost, false)
+	t[1].Delta, _ = pct(cur.tokens, prev.tokens, false)
+	t[2].Delta, _ = pct(float64(cur.requests), float64(prev.requests), false)
+	if h, ok := cur.cacheHit(); ok {
+		t[3].Value = fmt.Sprintf("%.0f%%", h)
+		if ph, ok := prev.cacheHit(); ok {
+			diff := h - ph
+			t[3].Delta = signed(fmt.Sprintf("%+.1f pts", diff))
+			if diff >= 1 {
+				t[3].Tone = "good"
+			} else if diff <= -1 {
+				t[3].Tone = "bad"
+			}
+		}
+	}
+	if v, ok := cur.ttft(50); ok {
+		t[4].Value = duration(v)
+		if pv, ok := prev.ttft(50); ok {
+			t[4].Delta, t[4].Tone = pct(float64(v), float64(pv), true)
+		}
+	}
+	return t
+}
+
+// signed uses a real minus sign.
+func signed(s string) string { return strings.Replace(s, "-", "−", 1) }
+
+func barChart(start time.Time, days int, names []string, colors map[string]string, perDay map[string][]float64, format func(float64) string) *dashChart {
+	totals := make([]float64, days)
+	for _, n := range names {
+		for i, v := range perDay[n] {
+			totals[i] += v
+		}
+	}
+	top, ticks := yAxis(slices.Max(totals), format)
+	c := &dashChart{YTicks: ticks}
+	slot := chartW / float64(days)
+	every := int(math.Ceil(float64(days) / 8))
+	for i := range days {
+		day := start.AddDate(0, 0, i)
+		bar := dashBar{X: chartLeft + float64(i)*slot + slot*0.15, W: slot * 0.7}
+		base := chartTop + chartH
+		for _, n := range names {
+			v := perDay[n][i]
+			if v == 0 {
+				continue
+			}
+			h := v / top * chartH
+			base -= h
+			bar.Segs = append(bar.Segs, dashSeg{Y: base, H: h, Color: colors[n],
+				Title: fmt.Sprintf("%s · %s: %s", n, day.Format("Mon 2 Jan"), format(v))})
+		}
+		c.Bars = append(c.Bars, bar)
+		if (days-1-i)%every == 0 {
+			label := day.Format("2 Jan")
+			if days <= 7 {
+				label = day.Format("Mon")
+			}
+			c.XLabels = append(c.XLabels, dashTick{Pos: bar.X + bar.W/2, Label: label})
+		}
+	}
+	return c
+}
+
+// yAxis picks a round top at or above max and ticks from zero to it.
+func yAxis(max float64, label func(float64) string) (float64, []dashTick) {
+	if max <= 0 {
+		max = 1
+	}
+	raw := max / 4
+	exp := math.Pow(10, math.Floor(math.Log10(raw)))
+	step := 10 * exp
+	for _, f := range []float64{1, 2, 2.5, 5} {
+		if f*exp >= raw {
+			step = f * exp
+			break
+		}
+	}
+	top := math.Ceil(max/step) * step
+	var ticks []dashTick
+	for v := 0.0; v <= top+step/2; v += step {
+		ticks = append(ticks, dashTick{Pos: chartTop + chartH - v/top*chartH, Label: label(v)})
+	}
+	return top, ticks
+}
+
+func compact(v float64) string {
+	unit := ""
+	switch {
+	case v >= 1e9:
+		v, unit = v/1e9, "B"
+	case v >= 1e6:
+		v, unit = v/1e6, "M"
+	case v >= 1e3:
+		v, unit = v/1e3, "k"
+	}
+	s := fmt.Sprintf("%.1f", v)
+	if v >= 100 {
+		s = fmt.Sprintf("%.0f", v)
+	}
+	return strings.TrimSuffix(s, ".0") + unit
+}
+
+func money(v float64) string {
+	if v > 0 && v < 100 {
+		return fmt.Sprintf("$%.2f", v)
+	}
+	return "$" + grouped(v)
+}
+
+// grouped rounds v and separates thousands with commas.
+func grouped(v float64) string {
+	digits := fmt.Sprintf("%.0f", v)
+	var b strings.Builder
+	for i, r := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func duration(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%d ms", ms)
+	}
+	return fmt.Sprintf("%.1f s", float64(ms)/1000)
+}
+
+// readUsageEntries reads a usage log without its lock: the log is only
+// appended to or replaced by rename, so a reader sees whole lines.
+func readUsageEntries(path string) ([]wire.UsageEntry, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []wire.UsageEntry
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var e wire.UsageEntry
+		if json.Unmarshal(line, &e) == nil && e.Seq > 0 {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if m.o.BrowserUser == nil {
+		http.Error(w, "The dashboard needs single sign-on (OIDC) to be configured.", http.StatusNotFound)
+		return
+	}
+	viewer, err := m.o.BrowserUser(r)
+	if err != nil {
+		http.Error(w, "Could not read the session", http.StatusInternalServerError)
+		return
+	}
+	users, err := m.loadUsers()
+	if err != nil {
+		http.Error(w, "Could not read users.json", http.StatusInternalServerError)
+		return
+	}
+	if _, ok := users[viewer]; !ok {
+		if m.o.BrowserLoginURL == "" {
+			http.Error(w, "Not signed in", http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, m.o.BrowserLoginURL+"?return_to="+url.QueryEscape(DashboardPath), http.StatusFound)
+		return
+	}
+	days := defaultDashDays
+	if n, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && slices.Contains(dashRanges, n) {
+		days = n
+	}
+	logs := map[string][]wire.UsageEntry{}
+	for name := range users {
+		entries, err := readUsageEntries(filepath.Join(UserDir(m.o.Root, name), "usage.jsonl"))
+		if err != nil {
+			http.Error(w, "Could not read a usage log", http.StatusInternalServerError)
+			return
+		}
+		logs[name] = entries
+	}
+	d := buildDashboard(time.Now(), days, logs)
+	d.Viewer = viewer
+	var buf bytes.Buffer
+	if err := dashboardTmpl.Execute(&buf, d); err != nil {
+		http.Error(w, "Could not render the dashboard", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.Write(buf.Bytes())
+}
