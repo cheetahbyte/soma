@@ -4,7 +4,13 @@ import type { Dashboard } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { surfaceCard } from "./summary"
 
-export function PeopleCard({ dashboard: d }: { dashboard: Dashboard }) {
+// Both tables share the first four column widths so Cost, Tokens, and Requests align vertically.
+const colName = "w-[30%]"
+const colCost = "w-[11%]"
+const colTokens = "w-[11%]"
+const colRequests = "w-[10%]"
+
+export function PeopleTable({ dashboard: d }: { dashboard: Dashboard }) {
   return (
     <section className={cn(surfaceCard, "overflow-hidden")}>
       <div className="flex items-baseline justify-between px-5 pt-5 pb-2 md:px-6">
@@ -16,10 +22,10 @@ export function PeopleCard({ dashboard: d }: { dashboard: Dashboard }) {
         <table className="w-full text-[13px] tabular-nums md:table-fixed">
           <thead>
             <tr className="border-b border-border/60 text-[11px] font-normal text-muted-foreground/75">
-              <th className="w-[30%] py-2.5 pr-4 pl-5 text-left font-normal md:pl-6">Person</th>
-              <th className="w-[11%] px-3 py-2.5 text-right font-normal">Cost</th>
-              <th className="w-[11%] px-3 py-2.5 text-right font-normal">Tokens</th>
-              <th className="hidden w-[10%] px-3 py-2.5 text-right font-normal md:table-cell">Requests</th>
+              <th className={cn(colName, "py-2.5 pr-4 pl-5 text-left font-normal md:pl-6")}>Person</th>
+              <th className={cn(colCost, "px-3 py-2.5 text-right font-normal")}>Cost</th>
+              <th className={cn(colTokens, "px-3 py-2.5 text-right font-normal")}>Tokens</th>
+              <th className={cn(colRequests, "hidden px-3 py-2.5 text-right font-normal md:table-cell")}>Requests</th>
               <th className="px-3 py-2.5 text-left font-normal max-md:text-right">
                 <span className="md:hidden">Share</span>
                 <span className="max-md:hidden">Share of {d.metric}</span>
@@ -31,7 +37,7 @@ export function PeopleCard({ dashboard: d }: { dashboard: Dashboard }) {
           </thead>
           <tbody className="divide-y divide-border/50">
             {d.people.map((p) => (
-              <tr key={p.name} className="transition-colors hover:bg-foreground/[0.025]">
+              <tr key={p.name} className="transition-colors duration-120 hover:bg-foreground/[0.025]">
                 <td className="py-3.5 pr-4 pl-5 md:pl-6">
                   <span className="flex items-center gap-2.5">
                     <span className="size-2 shrink-0 rounded-full" style={{ background: p.color }} />
@@ -51,7 +57,7 @@ export function PeopleCard({ dashboard: d }: { dashboard: Dashboard }) {
                   <div className="flex items-center justify-end gap-3 md:justify-start">
                     <div className="hidden h-1 flex-1 overflow-hidden rounded-full bg-foreground/[0.06] md:block dark:bg-white/[0.07]">
                       <div
-                        className="h-full rounded-full transition-[width] duration-300"
+                        className="h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
                         style={{ width: `${Math.min(100, Math.max(0, p.share))}%`, background: p.color }}
                       />
                     </div>
@@ -74,7 +80,7 @@ export function PeopleCard({ dashboard: d }: { dashboard: Dashboard }) {
 
 export function ModelsTable({ models }: { models: Dashboard["models"] }) {
   return (
-    <section className={cn(surfaceCard, "overflow-hidden")}>
+    <section className={cn(surfaceCard, "rise-in overflow-hidden")} style={{ animationDelay: "280ms" }}>
       <div className="flex items-baseline justify-between px-5 pt-5 pb-2 md:px-6">
         <h2 className="text-[13px] font-medium tracking-[-0.01em] text-foreground">Models</h2>
         <span className="text-xs text-muted-foreground tabular-nums">{models.length}</span>
@@ -84,10 +90,10 @@ export function ModelsTable({ models }: { models: Dashboard["models"] }) {
         <table className="w-full text-[13px] tabular-nums md:table-fixed">
           <thead>
             <tr className="border-b border-border/60 text-[11px] font-normal text-muted-foreground/75">
-              <th className="w-[30%] py-2.5 pr-4 pl-5 text-left font-normal md:pl-6">Name</th>
-              <th className="w-[11%] px-3 py-2.5 text-right font-normal">Cost</th>
-              <th className="w-[11%] px-3 py-2.5 text-right font-normal">Tokens</th>
-              <th className="hidden w-[10%] px-3 py-2.5 text-right font-normal md:table-cell">Requests</th>
+              <th className={cn(colName, "py-2.5 pr-4 pl-5 text-left font-normal md:pl-6")}>Name</th>
+              <th className={cn(colCost, "px-3 py-2.5 text-right font-normal")}>Cost</th>
+              <th className={cn(colTokens, "px-3 py-2.5 text-right font-normal")}>Tokens</th>
+              <th className={cn(colRequests, "hidden px-3 py-2.5 text-right font-normal md:table-cell")}>Requests</th>
               <th className="hidden w-[10%] px-3 py-2.5 text-right font-normal md:table-cell">Cache</th>
               <th className="hidden w-[10%] px-3 py-2.5 text-right font-normal md:table-cell">TTFT p50</th>
               <th className="hidden w-[9%] px-3 py-2.5 text-right font-normal md:table-cell">p95</th>
@@ -96,7 +102,10 @@ export function ModelsTable({ models }: { models: Dashboard["models"] }) {
           </thead>
           <tbody className="divide-y divide-border/50">
             {models.map((m) => (
-              <tr key={`${m.upstream}/${m.model}`} className="transition-colors hover:bg-foreground/[0.025]">
+              <tr
+                key={`${m.upstream}/${m.model}`}
+                className="transition-colors duration-120 hover:bg-foreground/[0.025]"
+              >
                 <td className="py-3.5 pr-4 pl-5 md:pl-6">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-medium text-foreground">{m.model}</span>

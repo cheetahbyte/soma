@@ -16,14 +16,16 @@ export function Summary({ dashboard: d }: { dashboard: Dashboard }) {
   const [cost, ...rest] = d.tiles
   return (
     <section
+      aria-label="Summary"
       className={cn(
         surfaceCard,
-        "grid grid-cols-2 divide-y divide-border/70 overflow-hidden tabular-nums lg:grid-cols-[1.55fr_repeat(4,1fr)] lg:divide-x lg:divide-y-0",
+        "rise-in grid grid-cols-2 divide-y divide-border/70 overflow-hidden tabular-nums lg:grid-cols-[1.55fr_repeat(4,1fr)] lg:divide-x lg:divide-y-0",
       )}
+      style={{ animationDelay: "70ms" }}
     >
       <div className="col-span-2 flex flex-col justify-between px-5 py-5 lg:col-span-1 lg:px-6 lg:py-5">
         <span className="text-xs text-muted-foreground">Estimated cost</span>
-        <div className="mt-2.5 text-[36px] leading-[1.05] font-medium tracking-[-0.035em]">
+        <div className="mt-2.5 text-[36px] leading-[1.05] font-medium tracking-[-0.035em] text-foreground">
           <Scritto value={cost.value} />
         </div>
         <div className="mt-2.5 min-h-4 text-xs text-muted-foreground">
@@ -39,7 +41,7 @@ export function Summary({ dashboard: d }: { dashboard: Dashboard }) {
       {rest.map((t) => (
         <div key={t.label} className="flex flex-col justify-between px-5 py-5 lg:px-6 lg:py-5">
           <span className="text-xs text-muted-foreground">{t.label}</span>
-          <div className="mt-2.5 text-[22px] leading-[1.1] font-medium tracking-[-0.025em]">
+          <div className="mt-2.5 text-[22px] leading-[1.1] font-medium tracking-[-0.025em] text-foreground">
             <Scritto value={t.value} />
           </div>
           <div className={cn("mt-2.5 min-h-4 text-xs font-medium", deltaTone[t.tone])}>

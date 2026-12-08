@@ -55,7 +55,7 @@ function Segmented<T extends string>({
       role="tablist"
       aria-label={label}
       className={cn(
-        "relative inline-flex h-8 items-center rounded-lg bg-foreground/[0.045] p-0.5 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.05)] dark:bg-white/[0.035] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]",
+        "relative inline-flex h-8 items-center rounded-lg bg-foreground/[0.045] p-0.5 shadow-[inset_0_0_0_1px_rgb(0_0_0/0.05)] dark:bg-white/[0.04] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.06)]",
         className,
       )}
     >
@@ -63,8 +63,8 @@ function Segmented<T extends string>({
         <span
           aria-hidden
           className={cn(
-            "pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[6px] bg-background shadow-[0_1px_2px_rgb(0_0_0/0.06),0_0_0_0.5px_rgb(0_0_0/0.08)] dark:bg-white/[0.11] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.09),0_1px_3px_rgb(0_0_0/0.4)]",
-            thumb.animate && "transition-[transform,width] duration-250 ease-[cubic-bezier(0.2,0,0,1)]",
+            "pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[6px] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.06),0_0_0_0.5px_rgb(0_0_0/0.08)] dark:bg-white/[0.11] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.09),0_1px_3px_rgb(0_0_0/0.4)]",
+            thumb.animate && "transition-[transform,width] duration-250 ease-[cubic-bezier(0.23,1,0.32,1)]",
           )}
           style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
         />
@@ -82,7 +82,7 @@ function Segmented<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "relative z-10 inline-flex h-7 flex-1 items-center justify-center rounded-[6px] px-2.5 text-[13px] font-medium whitespace-nowrap transition-[color,transform] duration-200 active:scale-[0.97]",
+              "relative z-10 inline-flex h-7 flex-1 items-center justify-center rounded-[6px] px-2.5 text-[13px] font-medium whitespace-nowrap transition-[color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-foreground active:scale-[0.97]",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -107,9 +107,11 @@ export function Header({
   const go = (search: Partial<DashboardSearch>) => navigate({ search: (prev) => ({ ...prev, ...search }) })
 
   return (
-    <header className="relative flex flex-wrap items-center justify-between gap-4">
+    <header className="rise-in relative flex flex-wrap items-center justify-between gap-4">
       <div className="flex items-baseline gap-2.5">
-        <h1 className="text-[15px] font-medium tracking-[-0.015em] text-balance">{d.mine ? "Your usage" : "Usage"}</h1>
+        <h1 className="text-[15px] font-medium tracking-[-0.015em] text-balance text-foreground">
+          {d.mine ? "Your usage" : "Usage"}
+        </h1>
         <span className="text-muted-foreground/35" aria-hidden>
           /
         </span>
@@ -144,7 +146,7 @@ export function Header({
                   type="button"
                   aria-label="Refresh"
                   onClick={onRefresh}
-                  className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform] hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.96] dark:hover:bg-white/[0.07]"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-foreground/[0.05] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-foreground active:scale-[0.96] dark:hover:bg-white/[0.06]"
                 />
               }
             >

@@ -47,12 +47,12 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
   }, undefined)
 
   return (
-    <section className={cn(surfaceCard, "flex flex-col p-5 md:p-6")}>
+    <section className={cn(surfaceCard, "rise-in flex flex-col p-5 md:p-6")} style={{ animationDelay: "140ms" }}>
       <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[13px] font-medium tracking-[-0.01em] text-foreground">Daily {d.metric}</h2>
         {peakDay && (
           <span className="text-xs text-muted-foreground tabular-nums">
-            Peak <span className="text-foreground/85">{peakDay.total}</span>
+            Peak <span className="font-medium text-foreground">{peakDay.total}</span>
             <span className="text-muted-foreground/60"> · {peakDay.label}</span>
           </span>
         )}
@@ -61,7 +61,7 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
       <ChartContainer config={config} className="aspect-auto h-64 w-full flex-none">
         <BarChart
           data={rows}
-          margin={{ top: 6, right: 0, bottom: 0, left: 2 }}
+          margin={{ top: 6, right: 0, bottom: 0, left: 0 }}
           barCategoryGap="24%"
           onMouseMove={(state) => {
             const idx = typeof state?.activeTooltipIndex === "number" ? state.activeTooltipIndex : null
@@ -73,7 +73,7 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
             {d.people.map((p, idx) => (
               <linearGradient key={p.name} id={`bar-${uid}-${idx}`} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={p.color} stopOpacity={0.95} />
-                <stop offset="100%" stopColor={p.color} stopOpacity={0.58} />
+                <stop offset="100%" stopColor={p.color} stopOpacity={0.55} />
               </linearGradient>
             ))}
           </defs>
@@ -100,10 +100,10 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
             tick={{ fontSize: 11 }}
           />
           <ChartTooltip
-            cursor={{ fill: "var(--foreground)", fillOpacity: 0.045, radius: 6 }}
+            cursor={{ fill: "var(--foreground)", fillOpacity: 0.04, radius: 6 }}
             content={
               <ChartTooltipContent
-                className="min-w-44 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.12)] backdrop-blur-md dark:shadow-[0_12px_32px_rgb(0_0_0/0.55)]"
+                className="min-w-44 rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-[0_8px_24px_rgb(0_0_0/0.1)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.06),0_12px_32px_rgb(0_0_0/0.55)]"
                 labelFormatter={(_, payload) => {
                   const day = payload[0]?.payload as Day | undefined
                   return (
@@ -143,7 +143,7 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
                 <Cell
                   key={day.date}
                   fill={`url(#bar-${uid}-${pIdx})`}
-                  fillOpacity={hoveredDay === null || hoveredDay === idx ? 1 : 0.28}
+                  fillOpacity={hoveredDay === null || hoveredDay === idx ? 1 : 0.25}
                   className="transition-[fill-opacity] duration-150"
                 />
               ))}
@@ -156,8 +156,8 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
         <div
           aria-hidden={d.mine}
           className={cn(
-            "grid transition-[grid-template-rows,opacity,margin] duration-300 ease-[cubic-bezier(0.2,0,0,1)]",
-            d.mine ? "pointer-events-none mt-0 grid-rows-[0fr] opacity-0" : "mt-4 grid-rows-[1fr] opacity-100",
+            "grid transition-[grid-template-rows,opacity,margin] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+            d.mine ? "pointer-events-none mt-0 grid-rows-[0fr] opacity-0" : "mt-5 grid-rows-[1fr] opacity-100",
           )}
         >
           <div className="overflow-hidden">
@@ -165,8 +165,8 @@ export function DailyChart({ dashboard: d, chart }: { dashboard: Dashboard; char
               {legendPeople.map((p) => (
                 <span key={p.name} className="inline-flex items-center gap-1.5">
                   <span className="size-2 shrink-0 rounded-full" style={{ background: p.color }} />
-                  <span className="text-foreground/90">{p.name}</span>
-                  <span className="text-muted-foreground/60">·</span>
+                  <span className="font-medium text-foreground">{p.name}</span>
+                  <span className="text-muted-foreground/50">·</span>
                   <span className="text-muted-foreground">{d.metric === "cost" ? p.cost : p.tokens}</span>
                 </span>
               ))}
