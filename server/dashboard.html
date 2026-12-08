@@ -26,7 +26,11 @@
   h1 span { color: var(--muted); font-weight: 400; margin-left: 8px; }
   nav { display: flex; gap: 2px; background: var(--soft); border-radius: 9px; padding: 3px; }
   nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 3px 11px; border-radius: 6px; transition: color 120ms; }
-  nav a:hover { color: var(--fg); }
+  nav a:hover, .refresh:hover { color: var(--fg); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .refresh { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; color: var(--muted); transition: color 120ms, background-color 120ms, scale 120ms; }
+  .refresh:hover { background: var(--soft); }
+  .refresh:active { scale: 0.96; }
   nav a[aria-current] { background: var(--pill); color: var(--fg); font-weight: 500; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06); }
 
   /* Each stat is a column of label, value, delta; rows share baselines. */
@@ -90,6 +94,9 @@
     .share .track { display: none; }
     th.sh, td.sh { text-align: right; padding-right: 0; }
     nav a { padding: 10px 14px; }
+    .controls { width: 100%; }
+    .controls nav:last-of-type { order: 2; }
+    .refresh { order: 1; margin-left: auto; width: 44px; height: 44px; }
     .share { justify-content: flex-end; }
     .up { display: block; margin-left: 0; }
   }
@@ -98,8 +105,12 @@
 <body>
 <main>
   <header>
-    <h1>Usage<span>{{.Period}}</span></h1>
-    <nav>{{range .Ranges}}<a href="?days={{.Days}}"{{if .Active}} aria-current="page"{{end}}>{{.Days}} days</a>{{end}}</nav>
+    <h1>{{if .Mine}}Your usage{{else}}Usage{{end}}<span>{{.Period}}</span></h1>
+    <div class="controls">
+      <nav aria-label="Whose usage"><a href="?days={{.Days}}"{{if not .Mine}} aria-current="true"{{end}}>Everyone</a><a href="?days={{.Days}}&view=me"{{if .Mine}} aria-current="true"{{end}}>Just me</a></nav>
+      <nav aria-label="Period">{{range .Ranges}}<a href="?days={{.Days}}{{if $.Mine}}&view=me{{end}}"{{if .Active}} aria-current="page"{{end}}>{{.Days}} days</a>{{end}}</nav>
+      <a class="refresh" href="?days={{.Days}}{{if .Mine}}&view=me{{end}}" title="Refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg></a>
+    </div>
   </header>
 
   {{if .People}}
@@ -111,7 +122,7 @@
   <section>
     <div class="head">
       <h2>Daily {{.Metric}}</h2>
-      <div class="legend">{{range .People}}<span><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span>{{end}}</div>
+      {{if not .Mine}}<div class="legend">{{range .People}}<span><i class="dot" style="background: {{.Color}}"></i>{{.Name}}</span>{{end}}</div>{{end}}
     </div>
     {{with .Chart}}
     <div class="chart">
@@ -125,7 +136,7 @@
     {{end}}
   </section>
 
-  <section>
+  {{if not .Mine}}<section>
     <div class="head"><h2>People</h2></div>
     <div class="scroll"><table>
       <thead><tr><th class="c1">Person</th><th class="n c10">Cost</th><th class="n c10">Tokens</th><th class="n c10">Requests</th><th class="sh">Share of {{.Metric}}</th><th class="n c15 opt">Last active</th></tr></thead>
@@ -136,7 +147,7 @@
         <td class="n muted opt">{{.LastActive}}</td>
       </tr>{{end}}</tbody>
     </table></div>
-  </section>
+  </section>{{end}}
 
   <section>
     <div class="head"><h2>Models</h2></div>
@@ -150,7 +161,7 @@
     </table></div>
   </section>
   {{else}}
-  <p class="empty">No usage in the last {{.Days}} days.</p>
+  <p class="empty">{{if .Mine}}You haven't used soma{{else}}No usage{{end}} in the last {{.Days}} days.</p>
   {{end}}
 
   <footer>

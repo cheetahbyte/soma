@@ -19,7 +19,7 @@ func TestBuildDashboard(t *testing.T) {
 		return wire.UsageEntry{Seq: seq, Time: now.Add(-ago), Upstream: "up", Model: model, StopReason: stop, TTFTMS: ttft,
 			Usage: soma.Usage{Input: input, CacheRead: cacheRead, Cost: cost}}
 	}
-	d := buildDashboard(now, 7, map[string][]wire.UsageEntry{
+	logs := map[string][]wire.UsageEntry{
 		"noah": {
 			e(1, time.Hour, "opus", 1000, 3000, 30, 400, soma.StopEnd),
 			e(2, 2*time.Hour, "opus", 2000, 0, 10, 800, soma.StopAborted),
@@ -27,7 +27,8 @@ func TestBuildDashboard(t *testing.T) {
 		},
 		"jace": {e(7, 3*24*time.Hour, "sol", 4000, 0, 50, 1200, soma.StopEnd)}, // trimmed log
 		"idle": nil,
-	})
+	}
+	d := buildDashboard(now, 7, logs, "")
 
 	want := []dashTile{
 		{"Cost", "$90.00", "+350%", ""},
@@ -62,10 +63,18 @@ func TestBuildDashboard(t *testing.T) {
 	if d.Period != "2 Dec – 8 Dec 2026" {
 		t.Errorf("period = %q", d.Period)
 	}
+
+	mine := buildDashboard(now, 7, logs, "noah")
+	if !mine.Mine || len(mine.People) != 1 || mine.People[0].Name != "noah" || mine.Tiles[0].Value != "$40.00" || len(mine.Notes) != 0 {
+		t.Errorf("noah's own dashboard = %+v", mine)
+	}
+	if mine.People[0].Color != d.People[1].Color {
+		t.Errorf("noah's color changes with the view: %s, %s", mine.People[0].Color, d.People[1].Color)
+	}
 }
 
 func TestBuildDashboardEmpty(t *testing.T) {
-	d := buildDashboard(time.Now(), 30, map[string][]wire.UsageEntry{"a": nil})
+	d := buildDashboard(time.Now(), 30, map[string][]wire.UsageEntry{"a": nil}, "")
 	if d.Chart != nil || d.People != nil || d.Models != nil || d.Tiles[0].Delta != "" || d.Tiles[3].Value != "—" {
 		t.Errorf("empty dashboard = %+v", d)
 	}
@@ -133,6 +142,15 @@ func TestDashboardHandler(t *testing.T) {
 	}
 	if body := get(DashboardPath + "?days=5").Body.String(); !strings.Contains(body, `href="?days=30" aria-current="page"`) {
 		t.Error("an unknown range does not fall back to 30 days")
+	}
+	body = get(DashboardPath + "?days=7&view=me").Body.String()
+	for _, s := range []string{"Your usage", "You haven't used soma in the last 7 days.", `href="?days=30&view=me"`, `class="refresh" href="?days=7&view=me"`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("own view lacks %q", s)
+		}
+	}
+	if strings.Contains(body, "bob") {
+		t.Error("own view shows another user")
 	}
 
 	noSSO, err := NewMulti(MultiOptions{Root: root})

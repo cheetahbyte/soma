@@ -46,6 +46,7 @@ var dashboardTmpl = template.Must(template.New("dashboard").Parse(dashboardHTML)
 
 type dashboard struct {
 	Viewer string
+	Mine   bool // only the viewer's own usage
 	Days   int
 	Ranges []dashRange
 	Period string
@@ -146,7 +147,8 @@ func (t *tally) ttft(p float64) (int64, bool) {
 
 // buildDashboard summarizes every user's usage log over the days calendar
 // days ending today, in now's location, against the days before them.
-func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) dashboard {
+// A non-empty only limits it to that user's log.
+func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry, only string) dashboard {
 	loc := now.Location()
 	y, m, d := now.Date()
 	end := time.Date(y, m, d+1, 0, 0, 0, 0, loc)
@@ -155,6 +157,7 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) 
 
 	dash := dashboard{
 		Days:   days,
+		Mine:   only != "",
 		Period: start.Format("2 Jan") + " – " + end.AddDate(0, 0, -1).Format("2 Jan 2006"),
 	}
 	for _, r := range dashRanges {
@@ -167,6 +170,9 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry) 
 	dailyCost := map[string][]float64{}
 	models := map[[2]string]*tally{}
 	for name, entries := range logs {
+		if only != "" && name != only {
+			continue
+		}
 		var first wire.UsageEntry
 		for _, e := range entries {
 			if first.Seq == 0 || e.Seq < first.Seq {
@@ -533,7 +539,11 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		logs[name] = entries
 	}
-	d := buildDashboard(time.Now(), days, logs)
+	only := ""
+	if r.URL.Query().Get("view") == "me" {
+		only = viewer
+	}
+	d := buildDashboard(time.Now(), days, logs, only)
 	d.Viewer = viewer
 	var buf bytes.Buffer
 	if err := dashboardTmpl.Execute(&buf, d); err != nil {
