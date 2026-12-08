@@ -1,1 +1,3 @@
 /cmd/soma/soma
+server/webdist/app/
+node_modules/

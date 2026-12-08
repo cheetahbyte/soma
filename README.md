@@ -9,8 +9,11 @@ Soma is in active development.
 Build the `soma` command from the repository root:
 
 ```sh
+bun install && bun run build
 go build ./cmd/soma
 ```
+
+The first line builds the dashboard's [web app](docs/web.md), which the binary embeds.
 
 Choose how people sign in:
 
@@ -45,7 +48,7 @@ The usage dashboard is at `/dashboard`.
 
 ## Checks
 
-Soma requires Go 1.27 or later; `cmd/soma` requires Go 1.27.4 or later, the version `tailscale.com` requires. To check formatting, vet, build, and run the unit tests for both modules, run:
+Soma requires Go 1.27 or later; `cmd/soma` requires Go 1.27.4 or later, the version `tailscale.com` requires. The web app requires [Bun](https://bun.sh). To check formatting, vet, build, and run the unit tests for both modules and the web app, run:
 
 ```sh
 ./scripts/check.sh

@@ -1,12 +1,15 @@
 package server
 
 import (
+	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/cheetahbyte/soma"
@@ -51,11 +54,12 @@ func TestBuildDashboard(t *testing.T) {
 	if d.Models[0].FailRate != "—" || d.Models[0].Alarm || d.Models[1].FailRate != "50.0%" || !d.Models[1].Alarm {
 		t.Errorf("failure rates = %+v", d.Models)
 	}
-	if ticks := d.Chart.YTicks; len(ticks) != 3 || ticks[1].Label != "$20" || ticks[2].Label != "$40" {
-		t.Errorf("y ticks = %+v", ticks)
+	if ticks := d.Chart.Ticks; len(ticks) != 3 || ticks[1].Label != "$20" || ticks[2].Label != "$40" || d.Chart.Top < 40 {
+		t.Errorf("y axis = %v, %+v", d.Chart.Top, ticks)
 	}
-	if len(d.Chart.Bars) != 7 || len(d.Chart.Bars[6].Segs) != 1 || len(d.Chart.Bars[3].Segs) != 1 {
-		t.Errorf("bars = %+v", d.Chart.Bars)
+	if days := d.Chart.Days; len(days) != 7 || days[6].Date != "2026-12-08" || days[6].Values["noah"] != 40 || days[6].Shown["noah"] != "$40.00" ||
+		days[6].Total != "$40.00" || days[3].Values["jace"] != 50 || len(days[0].Values) != 0 || days[6].Label != "Tue 8 Dec" {
+		t.Errorf("days = %+v", days)
 	}
 	if len(d.Notes) != 1 || !strings.HasPrefix(d.Notes[0], "jace's log only reaches back") {
 		t.Errorf("notes = %q", d.Notes)
@@ -75,7 +79,7 @@ func TestBuildDashboard(t *testing.T) {
 
 func TestBuildDashboardEmpty(t *testing.T) {
 	d := buildDashboard(time.Now(), 30, map[string][]wire.UsageEntry{"a": nil}, "")
-	if d.Chart != nil || d.People != nil || d.Models != nil || d.Tiles[0].Delta != "" || d.Tiles[3].Value != "—" {
+	if d.Chart != nil || d.People == nil || len(d.People) != 0 || len(d.Models) != 0 || d.Tiles[0].Delta != "" || d.Tiles[3].Value != "—" {
 		t.Errorf("empty dashboard = %+v", d)
 	}
 }
@@ -132,44 +136,56 @@ func TestDashboardHandler(t *testing.T) {
 	if rec := get(DashboardPath); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/oauth/oidc/login?return_to=%2Fdashboard" {
 		t.Fatalf("signed out: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	if rec := get(DashboardPath + "/api"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("signed-out data: %d", rec.Code)
+	}
 	viewer = "alice"
-	rec := get(DashboardPath + "?days=7")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("signed in: %d %s", rec.Code, rec.Body)
-	}
-	body := rec.Body.String()
-	for _, s := range []string{"Signed in as alice.", `href="?days=7" aria-current="page"`, "<td>m<span class=\"up\">chatgpt</span></td>", "$1.50", "<title>bob · "} {
-		if !strings.Contains(body, s) {
-			t.Errorf("body lacks %q", s)
+	data := func(target string) dashboard {
+		t.Helper()
+		rec := get(target)
+		var d dashboard
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" || json.Unmarshal(rec.Body.Bytes(), &d) != nil {
+			t.Fatalf("%s: %d %s", target, rec.Code, rec.Body)
 		}
+		return d
 	}
-	if body := get(DashboardPath + "?days=5").Body.String(); !strings.Contains(body, `href="?days=30" aria-current="page"`) {
+	d := data(DashboardPath + "/api?days=7")
+	if d.Days != 7 || d.Viewer != (dashViewer{Name: "alice", Initials: "A"}) || len(d.Models) != 1 || d.Models[0].Model != "m" || d.Tiles[0].Value != "$1.50" || d.Chart.Days[6].Values["bob"] != 1.5 {
+		t.Errorf("data = %+v", d)
+	}
+	if d := data(DashboardPath + "/api?days=5"); d.Days != 30 {
 		t.Error("an unknown range does not fall back to 30 days")
 	}
-	body = get(DashboardPath + "?days=7&view=me").Body.String()
-	for _, s := range []string{"Your usage", "You haven't used soma in the last 7 days.", `href="?days=30&view=me"`, `class="refresh" href="?days=7&view=me"`} {
-		if !strings.Contains(body, s) {
-			t.Errorf("own view lacks %q", s)
-		}
-	}
-	if strings.Contains(body, "bob") {
-		t.Error("own view shows another user")
+	if d := data(DashboardPath + "/api?days=7&view=me"); !d.Mine || len(d.People) != 0 || d.Chart != nil || d.People == nil {
+		t.Errorf("own view = %+v", d)
 	}
 
-	if !strings.Contains(body, `<span class="avatar" title="Signed in as alice">A</span>`) {
-		t.Error("no initials without a picture")
+	// The page needs a build; the files around it are public.
+	if rec := get(DashboardPath); rec.Code != http.StatusServiceUnavailable && rec.Code != http.StatusOK {
+		t.Errorf("page with the real build: %d", rec.Code)
+	}
+	defer func(orig func() fs.FS) { webApp = orig }(webApp)
+	webApp = func() fs.FS {
+		return fstest.MapFS{"index.html": {Data: []byte("<!doctype html>app")}, "assets/app-1.js": {Data: []byte("js")}}
+	}
+	if rec := get(DashboardPath); rec.Code != http.StatusOK || rec.Body.String() != "<!doctype html>app" || !strings.HasSuffix(rec.Header().Get("Content-Security-Policy"), "img-src 'self'; base-uri 'none'; frame-ancestors 'none'") {
+		t.Errorf("page: %d %q", rec.Code, rec.Header().Get("Content-Security-Policy"))
 	}
 	if err := SetPicture(root, "alice", "https://cdn.example/alice.png"); err != nil {
 		t.Fatal(err)
 	}
-	rec = get(DashboardPath)
-	if !strings.Contains(rec.Body.String(), `<img src="https://cdn.example/alice.png"`) || !strings.HasSuffix(rec.Header().Get("Content-Security-Policy"), "img-src https://cdn.example") {
-		t.Errorf("avatar: CSP %q", rec.Header().Get("Content-Security-Policy"))
+	if rec := get(DashboardPath); !strings.Contains(rec.Header().Get("Content-Security-Policy"), "img-src 'self' https://cdn.example;") {
+		t.Errorf("avatar CSP %q", rec.Header().Get("Content-Security-Policy"))
 	}
-	for _, path := range []string{"/dashboard/app.js", "/dashboard/scritto.js"} {
-		if rec := get(path); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/javascript; charset=utf-8" || rec.Body.Len() == 0 {
-			t.Errorf("%s: %d %q", path, rec.Code, rec.Header().Get("Content-Type"))
-		}
+	if d := data(DashboardPath + "/api"); d.Viewer.Avatar != "https://cdn.example/alice.png" {
+		t.Errorf("viewer = %+v", d.Viewer)
+	}
+	viewer = ""
+	if rec := get(DashboardPath + "/assets/app-1.js"); rec.Code != http.StatusOK || rec.Body.String() != "js" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("asset: %d %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	if rec := get(DashboardPath + "/index.html"); rec.Code != http.StatusFound {
+		t.Errorf("index.html without a session: %d", rec.Code)
 	}
 
 	noSSO, err := NewMulti(MultiOptions{Root: root})
@@ -177,7 +193,7 @@ func TestDashboardHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer noSSO.Shutdown(t.Context())
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	noSSO.Handler().ServeHTTP(rec, httptest.NewRequest("GET", DashboardPath, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("without OIDC: %d", rec.Code)

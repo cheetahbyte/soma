@@ -76,7 +76,7 @@ func TestTokenLogin(t *testing.T) {
 	if session.Secure || session.Name != login.cookieName("session") {
 		t.Errorf("plain-HTTP session cookie = %+v", session)
 	}
-	if resp, body := do("GET", server.DashboardPath, nil, "", session); resp.StatusCode != http.StatusOK || !strings.Contains(body, "Signed in as owner.") {
+	if resp, body := do("GET", server.DashboardPath+"/api", nil, "", session); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"viewer":{"name":"owner"`) {
 		t.Errorf("dashboard with session: %d", resp.StatusCode)
 	}
 

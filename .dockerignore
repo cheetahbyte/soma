@@ -1,3 +1,5 @@
 .git
 docs
 *.md
+node_modules
+server/webdist/app

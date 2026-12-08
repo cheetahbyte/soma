@@ -6,7 +6,7 @@ Steps marked **Confirm** describe Railway or Tailscale behavior that this reposi
 
 ## What the image holds
 
-The `Dockerfile` builds `cmd/soma` from source and installs Node.js and Claude Code (`@anthropic-ai/claude-code`), so `claude` is on `PATH`. The default command is `soma serve --listen [::]:7662`. The image sets:
+The `Dockerfile` builds the dashboard's web app with Bun, then `cmd/soma` from source with the app embedded, and installs Node.js and Claude Code (`@anthropic-ai/claude-code`), so `claude` is on `PATH`. The default command is `soma serve --listen [::]:7662`. The image sets:
 
 | Variable | Value | Meaning |
 | --- | --- | --- |

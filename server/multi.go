@@ -105,11 +105,8 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		m.oauth.ServeHTTP(w, r)
 		return
 	}
-	if r.URL.Path == DashboardPath {
+	if r.URL.Path == DashboardPath || strings.HasPrefix(r.URL.Path, DashboardPath+"/") {
 		m.dashboard(w, r)
-		return
-	}
-	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && serveDashboardScript(w, r) {
 		return
 	}
 

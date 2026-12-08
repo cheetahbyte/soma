@@ -2,11 +2,11 @@ package server
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -28,48 +28,9 @@ var dashRanges = []int{7, 30, 90}
 
 const defaultDashDays = 30
 
-// Bar chart geometry: x runs in percent of the plot's width, so the chart
-// stretches to any screen; y in pixels, so its height and text stay put.
-const (
-	chartTop = 8.0
-	chartH   = 180.0
-)
-
 // Readable on light and dark backgrounds, at even lightness so no person
 // shouts louder than another.
 var palette = []string{"#5b7cf0", "#e3a148", "#3fae8c", "#e06c9f", "#9a7cf0", "#4aaecb", "#8cb04a", "#e2735a"}
-
-//go:embed dashboard.html
-var dashboardHTML string
-
-var dashboardTmpl = template.Must(template.New("dashboard").Parse(dashboardHTML))
-
-// The dashboard's script and the rolling-number library it imports; neither
-// holds user data, so they are served without a session.
-var (
-	//go:embed dashboard.js
-	dashboardJS []byte
-	//go:embed scritto.js
-	scrittoJS []byte
-)
-
-var dashboardScripts = map[string][]byte{
-	DashboardPath + "/app.js":     dashboardJS,
-	DashboardPath + "/scritto.js": scrittoJS,
-}
-
-func serveDashboardScript(w http.ResponseWriter, r *http.Request) bool {
-	js, ok := dashboardScripts[r.URL.Path]
-	if !ok {
-		return false
-	}
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.Method != http.MethodHead {
-		w.Write(js)
-	}
-	return true
-}
 
 // initials shortens an account name such as "laura-thiel" to "LT".
 func initials(name string) string {
@@ -80,60 +41,77 @@ func initials(name string) string {
 	return string(out[:min(len(out), 2)])
 }
 
+// dashboard is the JSON that GET /dashboard/api returns to the web app in
+// src/. Numbers arrive formatted, so the app and the tests agree on them.
 type dashboard struct {
-	Viewer   string
-	Avatar   string // HTTPS picture URL, else Initials show
-	Initials string
-	Mine     bool // only the viewer's own usage
-	Days     int
-	Ranges   []dashRange
-	Period   string
-	Tiles    []dashTile
-	Metric   string // "cost" or "tokens"
-	Chart    *dashChart
-	People   []dashPerson
-	Models   []dashModel
-	Notes    []string
+	Viewer dashViewer   `json:"viewer"`
+	Mine   bool         `json:"mine"` // only the viewer's own usage
+	Days   int          `json:"days"`
+	Ranges []int        `json:"ranges"`
+	Period string       `json:"period"`
+	Tiles  []dashTile   `json:"tiles"`
+	Metric string       `json:"metric"` // "cost" or "tokens"
+	Chart  *dashChart   `json:"chart"`  // nil without usage
+	People []dashPerson `json:"people"`
+	Models []dashModel  `json:"models"`
+	Notes  []string     `json:"notes"`
 }
 
-type dashRange struct {
-	Days   int
-	Active bool
+type dashViewer struct {
+	Name     string `json:"name"`
+	Avatar   string `json:"avatar,omitempty"` // HTTPS picture URL, else initials show
+	Initials string `json:"initials"`
 }
 
-type dashTile struct{ Label, Value, Delta, Tone string }
+type dashTile struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Delta string `json:"delta"`
+	Tone  string `json:"tone"` // "good", "bad", or ""
+}
 
 type dashTick struct {
-	Pos   float64
-	Label string
+	Value float64 `json:"value"`
+	Label string  `json:"label"`
 }
 
-type dashSeg struct {
-	Y, H         float64
-	Color, Title string
-}
-
-type dashBar struct {
-	X, W, SlotX, SlotW float64
-	Title              string
-	Segs               []dashSeg
+// dashDay is one day of the chart: each person's amount, also formatted.
+type dashDay struct {
+	Date   string             `json:"date"`  // 2006-01-02
+	Label  string             `json:"label"` // "Mon 2 Jan"
+	Total  string             `json:"total"`
+	Values map[string]float64 `json:"values"`
+	Shown  map[string]string  `json:"shown"`
 }
 
 type dashChart struct {
-	Bars    []dashBar
-	YTicks  []dashTick
-	XLabels []dashTick
+	Top   float64    `json:"top"` // the y-axis maximum
+	Ticks []dashTick `json:"ticks"`
+	Days  []dashDay  `json:"days"`
 }
 
 type dashPerson struct {
-	Name, Color, Requests, Tokens, Cost, LastActive string
-	Share                                           float64
+	Name       string  `json:"name"`
+	Color      string  `json:"color"`
+	Requests   string  `json:"requests"`
+	Tokens     string  `json:"tokens"`
+	Cost       string  `json:"cost"`
+	LastActive string  `json:"lastActive"`
+	Share      float64 `json:"share"` // percent of the metric
 }
 
 type dashModel struct {
-	Upstream, Model, Requests, Tokens, Cost, CacheHit, TTFT50, TTFT95, FailRate string
-	Failed                                                                      int
-	Alarm                                                                       bool // failure rate of 5% or more
+	Upstream string `json:"upstream"`
+	Model    string `json:"model"`
+	Requests string `json:"requests"`
+	Tokens   string `json:"tokens"`
+	Cost     string `json:"cost"`
+	CacheHit string `json:"cacheHit"`
+	TTFT50   string `json:"ttft50"`
+	TTFT95   string `json:"ttft95"`
+	FailRate string `json:"failRate"`
+	Failed   int    `json:"failed"`
+	Alarm    bool   `json:"alarm"` // failure rate of 5% or more
 }
 
 // tally accumulates the usage of one slice of entries.
@@ -195,11 +173,12 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry, 
 
 	dash := dashboard{
 		Days:   days,
+		Ranges: dashRanges,
 		Mine:   only != "",
 		Period: start.Format("2 Jan") + " – " + end.AddDate(0, 0, -1).Format("2 Jan 2006"),
-	}
-	for _, r := range dashRanges {
-		dash.Ranges = append(dash.Ranges, dashRange{Days: r, Active: r == days})
+		People: []dashPerson{},
+		Models: []dashModel{},
+		Notes:  []string{},
 	}
 
 	var cur, prev tally
@@ -299,7 +278,7 @@ func buildDashboard(now time.Time, days int, logs map[string][]wire.UsageEntry, 
 		if dash.Metric == "cost" {
 			perDay, format = dailyCost, money
 		}
-		dash.Chart = barChart(start, days, names, colors, perDay, format)
+		dash.Chart = dailyChart(start, days, names, perDay, format)
 	}
 
 	keys := make([][2]string, 0, len(models))
@@ -402,47 +381,23 @@ func tiles(cur, prev *tally) []dashTile {
 // signed uses a real minus sign.
 func signed(s string) string { return strings.Replace(s, "-", "−", 1) }
 
-func barChart(start time.Time, days int, names []string, colors map[string]string, perDay map[string][]float64, format func(float64) string) *dashChart {
-	totals := make([]float64, days)
-	for _, n := range names {
-		for i, v := range perDay[n] {
-			totals[i] += v
-		}
-	}
-	top, ticks := yAxis(slices.Max(totals), format)
-	c := &dashChart{YTicks: ticks}
-	slot := 100 / float64(days)
-	every := int(math.Ceil(float64(days) / 8))
-	w := min(slot*0.62, 3.5)
+func dailyChart(start time.Time, days int, names []string, perDay map[string][]float64, format func(float64) string) *dashChart {
+	c := &dashChart{}
+	most := 0.0
 	for i := range days {
 		day := start.AddDate(0, 0, i)
-		slotX := float64(i) * slot
-		bar := dashBar{X: slotX + (slot-w)/2, W: w, SlotX: slotX, SlotW: slot,
-			Title: day.Format("Mon 2 Jan") + ": " + format(totals[i])}
-		base := chartTop + chartH
+		d := dashDay{Date: day.Format("2006-01-02"), Label: day.Format("Mon 2 Jan"), Values: map[string]float64{}, Shown: map[string]string{}}
+		total := 0.0
 		for _, n := range names {
-			v := perDay[n][i]
-			if v == 0 {
-				continue
+			if v := perDay[n][i]; v > 0 {
+				d.Values[n], d.Shown[n] = v, format(v)
+				total += v
 			}
-			h := v / top * chartH
-			base -= h
-			gap := 0.0 // a hairline between stacked segments
-			if h > 2 {
-				gap = 1
-			}
-			bar.Segs = append(bar.Segs, dashSeg{Y: base + gap, H: h - gap, Color: colors[n],
-				Title: fmt.Sprintf("%s · %s: %s", n, day.Format("Mon 2 Jan"), format(v))})
 		}
-		c.Bars = append(c.Bars, bar)
-		if (days-1-i)%every == 0 {
-			label := day.Format("2 Jan")
-			if days <= 7 {
-				label = day.Format("Mon")
-			}
-			c.XLabels = append(c.XLabels, dashTick{Pos: bar.X + bar.W/2, Label: label})
-		}
+		d.Total, most = format(total), max(most, total)
+		c.Days = append(c.Days, d)
 	}
+	c.Top, c.Ticks = yAxis(most, format)
 	return c
 }
 
@@ -467,7 +422,7 @@ func yAxis(max float64, label func(float64) string) (float64, []dashTick) {
 		if v == math.Trunc(v) {
 			s = strings.TrimSuffix(s, ".00") // $10, not $10.00
 		}
-		ticks = append(ticks, dashTick{Pos: chartTop + chartH - v/top*chartH, Label: s})
+		ticks = append(ticks, dashTick{Value: v, Label: s})
 	}
 	return top, ticks
 }
@@ -536,14 +491,40 @@ func readUsageEntries(path string) ([]wire.UsageEntry, error) {
 	return out, nil
 }
 
+// The web app in src/ at the repository root builds into webdist/app; see
+// docs/web.md. Without a
+// build, the dashboard says so instead of failing to compile.
+//
+//go:embed all:webdist
+var webDist embed.FS
+
+// webApp is a variable so tests can serve a stand-in build.
+var webApp = func() fs.FS {
+	app, _ := fs.Sub(webDist, "webdist/app")
+	return app
+}
+
+// dashboard serves the web app's static files to anyone, its page to a
+// signed-in browser, and its data at /dashboard/api.
 func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	app := webApp()
+	api := r.URL.Path == DashboardPath+"/api"
+	if file := strings.TrimPrefix(r.URL.Path, DashboardPath+"/"); !api && file != r.URL.Path && file != "" && file != "index.html" {
+		if f, err := fs.Stat(app, file); err == nil && !f.IsDir() {
+			// Built file names carry a content hash.
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeFileFS(w, r, app, file)
+			return
+		}
+	}
 	if m.o.BrowserUser == nil {
-		http.Error(w, "The dashboard needs single sign-on (OIDC) to be configured.", http.StatusNotFound)
+		http.Error(w, "The dashboard needs a sign-in to be configured.", http.StatusNotFound)
 		return
 	}
 	viewer, err := m.o.BrowserUser(r)
@@ -557,13 +538,33 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := users[viewer]; !ok {
-		if m.o.BrowserLoginURL == "" {
+		if api || m.o.BrowserLoginURL == "" {
 			http.Error(w, "Not signed in", http.StatusUnauthorized)
 			return
 		}
 		http.Redirect(w, r, m.o.BrowserLoginURL+"?return_to="+url.QueryEscape(DashboardPath), http.StatusFound)
 		return
 	}
+	if api {
+		m.dashboardData(w, r, viewer, users)
+		return
+	}
+	page, err := fs.ReadFile(app, "index.html")
+	if err != nil {
+		http.Error(w, "The dashboard's web app is not built: run \"bun run build\" at the repository root, then rebuild soma.", http.StatusServiceUnavailable)
+		return
+	}
+	imgSrc := "'self'"
+	if u, err := url.Parse(users[viewer].Picture); err == nil && u.Host != "" {
+		imgSrc += " https://" + u.Host
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Charts set inline styles; scripts come only from this server.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src "+imgSrc+"; base-uri 'none'; frame-ancestors 'none'")
+	w.Write(page)
+}
+
+func (m *Multi) dashboardData(w http.ResponseWriter, r *http.Request, viewer string, users map[string]UserRecord) {
 	days := defaultDashDays
 	if n, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && slices.Contains(dashRanges, n) {
 		days = n
@@ -582,17 +583,7 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		only = viewer
 	}
 	d := buildDashboard(time.Now(), days, logs, only)
-	d.Viewer, d.Avatar, d.Initials = viewer, users[viewer].Picture, initials(viewer)
-	imgSrc := "'none'"
-	if u, err := url.Parse(d.Avatar); err == nil && d.Avatar != "" {
-		imgSrc = "https://" + u.Host
-	}
-	var buf bytes.Buffer
-	if err := dashboardTmpl.Execute(&buf, d); err != nil {
-		http.Error(w, "Could not render the dashboard", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src "+imgSrc)
-	w.Write(buf.Bytes())
+	d.Viewer = dashViewer{Name: viewer, Avatar: users[viewer].Picture, Initials: initials(viewer)}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(d)
 }
