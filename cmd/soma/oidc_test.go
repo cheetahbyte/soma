@@ -83,11 +83,8 @@ func newOIDCFixture(t *testing.T) *oidcFixture {
 		})
 	})
 	root := t.TempDir()
-	if _, err := server.AddUser(root, "leo"); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.LinkUserOIDC(root, "leo", f.idp.URL, "leo-subject"); err != nil {
-		t.Fatal(err)
+	if name, err := server.OIDCUser(root, f.idp.URL, "leo-subject", "leo"); err != nil || name != "leo" {
+		t.Fatalf("leo's account = %q, %v", name, err)
 	}
 	f.app = httptest.NewUnstartedServer(nil)
 	t.Setenv("SOMA_OIDC_ISSUER", f.idp.URL)
@@ -141,7 +138,7 @@ func (f *oidcFixture) start(t *testing.T, returnTo string) (*http.Cookie, url.Va
 		t.Fatal(err)
 	}
 	q := authorize.Query()
-	if q.Get("scope") != "openid" || q.Get("nonce") == "" || q.Get("state") == "" || q.Get("code_challenge_method") != "S256" {
+	if q.Get("scope") != "openid profile" || q.Get("nonce") == "" || q.Get("state") == "" || q.Get("code_challenge_method") != "S256" {
 		t.Fatalf("missing OIDC/PKCE parameters: %v", q)
 	}
 	f.challenge = q.Get("code_challenge")
@@ -210,13 +207,13 @@ func TestOIDCLoginToExistingAccount(t *testing.T) {
 	if err != nil || len(stored.Tokens) != 1 || stored.Tokens[0].TokenHash != server.HashToken(token.AccessToken) {
 		t.Fatal("token was not stored under existing leo account")
 	}
-	if err := server.UnlinkUserOIDC(f.login.root, "leo"); err != nil {
+	if err := server.RemoveUser(f.login.root, "leo", false); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := http.NewRequest("GET", f.app.URL, nil)
 	r.AddCookie(session)
 	if user, err := f.login.browserUser(r); err != nil || user != "" {
-		t.Fatal("unlink must invalidate the browser identity without blocking login")
+		t.Fatal("removing the account must invalidate the browser identity without blocking login")
 	}
 	for _, path := range []string{returnTo, "/oauth/device?user_code=ABCD-EFGH"} {
 		resp := f.request(t, "GET", path, nil, session)
@@ -225,23 +222,51 @@ func TestOIDCLoginToExistingAccount(t *testing.T) {
 			t.Fatal("revoked session blocked browser recovery")
 		}
 	}
-	if err := server.LinkUserOIDC(f.login.root, "leo", f.idp.URL, "leo-subject"); err != nil {
-		t.Fatal(err)
+	// Signing in again creates a new account (leo's folder is kept, so it is
+	// leo-2); the old session must not reach it.
+	if name, err := server.OIDCUser(f.login.root, f.idp.URL, "leo-subject", "leo"); err != nil || name != "leo-2" {
+		t.Fatalf("new account = %q, %v", name, err)
 	}
 	if user, err := f.login.browserUser(r); err != nil || user != "" {
-		t.Fatal("relink resurrected an old session")
+		t.Fatal("old session reached the new account")
 	}
-	if err := server.UnlinkUserOIDC(f.login.root, "leo"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := server.AddUser(f.login.root, "laura"); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.LinkUserOIDC(f.login.root, "laura", f.idp.URL, "leo-subject"); err != nil {
-		t.Fatal(err)
-	}
-	if user, err := f.login.browserUser(r); err != nil || user != "" {
-		t.Fatal("old session switched to a different local account")
+}
+
+func TestOIDCFirstSignInCreatesAccount(t *testing.T) {
+	for _, tc := range []struct{ subject, preferred, want string }{
+		{"noah-subject", "Noah", "noah"},
+		// A taken name never reaches the existing account.
+		{"other-subject", "leo", "leo-2"},
+	} {
+		f := newOIDCFixture(t)
+		returnTo := "/oauth/device?user_code=ABCD-EFGH"
+		flow, callback := f.start(t, returnTo)
+		f.claims["sub"], f.claims["preferred_username"] = tc.subject, tc.preferred
+		resp := f.request(t, "GET", oidcCallbackPath+"?"+callback.Encode(), nil, flow)
+		if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != returnTo {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s: callback status %d: %s", tc.want, resp.StatusCode, b)
+		}
+		var session *http.Cookie
+		for _, c := range resp.Cookies() {
+			if c.Name == f.login.cookieName("session") {
+				session = c
+			}
+		}
+		page, _ := io.ReadAll(f.request(t, "GET", returnTo, nil, session).Body)
+		if !strings.Contains(string(page), "Approve as "+tc.want) {
+			t.Fatalf("%s: consent page: %s", tc.want, page)
+		}
+		store, err := server.LoadUsers(f.login.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if link := store.Users[tc.want].OIDC; link == nil || link.Issuer != f.idp.URL || link.Subject != tc.subject {
+			t.Fatalf("%s: account = %+v", tc.want, store.Users[tc.want])
+		}
+		if link := store.Users["leo"].OIDC; link == nil || link.Subject != "leo-subject" {
+			t.Fatal("leo's account changed")
+		}
 	}
 }
 
@@ -260,10 +285,6 @@ func TestOIDCRejectsInvalidLogin(t *testing.T) {
 			f.claims["exp"] = time.Now().Add(-time.Hour).Unix()
 		}, 401},
 		{"signature", func(f *oidcFixture, c *http.Cookie, q url.Values) { f.badKey = true }, 401},
-		{"unlinked", func(f *oidcFixture, c *http.Cookie, q url.Values) {
-			f.claims["sub"] = "unknown"
-			f.claims["preferred_username"] = "leo"
-		}, 403},
 		{"provider-denied", func(f *oidcFixture, c *http.Cookie, q url.Values) { q.Set("error", "access_denied") }, 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

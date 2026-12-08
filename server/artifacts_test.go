@@ -17,14 +17,13 @@ import (
 func TestArtifactsPutGetDeleteAndEvict(t *testing.T) {
 	srv, err := New(Options{
 		Root:               t.TempDir(),
-		Token:              "secret",
 		ArtifactCacheBytes: 300,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Shutdown(context.Background())
-	ts := httptest.NewServer(srv.Handler())
+	ts := httptest.NewServer(TokenHandler(srv, "secret"))
 	defer ts.Close()
 
 	do := func(method, path string, body []byte) *http.Response {

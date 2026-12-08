@@ -1,14 +1,9 @@
 package main
 
 import (
-	"bufio"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/cheetahbyte/soma/server"
@@ -16,12 +11,7 @@ import (
 
 const userUsage = `usage: soma user <subcommand>
 subcommands:
-  add <name>
   list
-  rotate-token <name>
-  passwd [--password-stdin] <name>
-  link-oidc <name> <issuer> <subject>
-  unlink-oidc <name>
   tokens <name>
   revoke <name> <token-id>
   remove [--purge] <name>`
@@ -37,19 +27,6 @@ func userCommand(args []string) int {
 		return 1
 	}
 	switch args[0] {
-	case "add":
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: soma user add <name>")
-			return 2
-		}
-		tok, err := server.AddUser(dir, args[1])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		fmt.Fprintf(os.Stderr, "Added user %s. Save this token; it will not be shown again:\n", args[1])
-		fmt.Println(tok)
-		return 0
 	case "list":
 		if len(args) != 1 {
 			fmt.Fprintln(os.Stderr, "usage: soma user list")
@@ -64,43 +41,6 @@ func userCommand(args []string) int {
 			fmt.Printf("%s\t%s\n", u.Name, u.Created.UTC().Format(time.RFC3339))
 		}
 		return 0
-	case "rotate-token":
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: soma user rotate-token <name>")
-			return 2
-		}
-		tok, err := server.RotateUserToken(dir, args[1])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		fmt.Fprintf(os.Stderr, "Rotated token for user %s. Save this token; it will not be shown again:\n", args[1])
-		fmt.Println(tok)
-		return 0
-	case "link-oidc":
-		if len(args) != 4 {
-			fmt.Fprintln(os.Stderr, "usage: soma user link-oidc <name> <issuer> <subject>")
-			return 2
-		}
-		if err := server.LinkUserOIDC(dir, args[1], args[2], args[3]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		fmt.Fprintf(os.Stderr, "Linked OIDC identity for user %s.\n", args[1])
-		return 0
-	case "unlink-oidc":
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "usage: soma user unlink-oidc <name>")
-			return 2
-		}
-		if err := server.UnlinkUserOIDC(dir, args[1]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		fmt.Fprintf(os.Stderr, "Unlinked OIDC identity for user %s.\n", args[1])
-		return 0
-	case "passwd":
-		return userPasswdCommand(dir, args[1:])
 	case "tokens":
 		if len(args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: soma user tokens <name>")
@@ -150,108 +90,6 @@ func userCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, userUsage)
 		return 2
 	}
-}
-
-func userPasswdCommand(dir string, args []string) int {
-	fs := flag.NewFlagSet("user passwd", flag.ContinueOnError)
-	passwordStdin := fs.Bool("password-stdin", false, "read password from stdin")
-	var positional []string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--password-stdin" || args[i] == "-password-stdin" {
-			*passwordStdin = true
-			continue
-		}
-		if len(args[i]) > 0 && args[i][0] == '-' {
-			if err := fs.Parse(args[i:]); err != nil {
-				return 2
-			}
-			positional = append(positional, fs.Args()...)
-			break
-		}
-		positional = append(positional, args[i])
-	}
-	if len(positional) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: soma user passwd [--password-stdin] <name>")
-		return 2
-	}
-	name := positional[0]
-	if !server.ValidUsername(name) {
-		fmt.Fprintf(os.Stderr, "soma: invalid username %q\n", name)
-		return 2
-	}
-	store, err := server.LoadUsers(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "soma:", err)
-		return 1
-	}
-	if _, ok := store.Users[name]; !ok {
-		fmt.Fprintf(os.Stderr, "soma: user %q does not exist\n", name)
-		return 1
-	}
-
-	pw, err := readPassword(*passwordStdin)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "soma:", err)
-		return 1
-	}
-	if pw == "" {
-		fmt.Fprintln(os.Stderr, "soma: password must not be empty")
-		return 1
-	}
-	if err := server.SetUserPassword(dir, name, pw); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	fmt.Fprintf(os.Stderr, "Updated password for user %s.\n", name)
-	return 0
-}
-
-func readPassword(fromStdin bool) (string, error) {
-	isTTY := false
-	if !fromStdin {
-		if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
-			isTTY = true
-		}
-	}
-	r := bufio.NewReader(io.LimitReader(os.Stdin, 4096))
-	if !isTTY {
-		line, err := r.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-		return strings.TrimRight(line, "\r\n"), nil
-	}
-
-	disable := exec.Command("stty", "-echo")
-	disable.Stdin = os.Stdin
-	if err := disable.Run(); err != nil {
-		return "", fmt.Errorf("disabling terminal echo: %w", err)
-	}
-	defer func() {
-		enable := exec.Command("stty", "echo")
-		enable.Stdin = os.Stdin
-		_ = enable.Run()
-	}()
-
-	fmt.Fprint(os.Stderr, "New password: ")
-	line1, err := r.ReadString('\n')
-	fmt.Fprintln(os.Stderr)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	pw1 := strings.TrimRight(line1, "\r\n")
-
-	fmt.Fprint(os.Stderr, "Confirm password: ")
-	line2, err := r.ReadString('\n')
-	fmt.Fprintln(os.Stderr)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	pw2 := strings.TrimRight(line2, "\r\n")
-	if pw1 != pw2 {
-		return "", errors.New("passwords do not match")
-	}
-	return pw1, nil
 }
 
 func userTokensCommand(dir, name string) int {

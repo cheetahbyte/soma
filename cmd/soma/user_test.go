@@ -1,50 +1,72 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cheetahbyte/soma/server"
 )
 
+func TestServeRequiresOIDC(t *testing.T) {
+	t.Setenv("SOMA_HOME", t.TempDir())
+	for _, name := range []string{"SOMA_TOKEN", "SOMA_OIDC_ISSUER", "SOMA_OIDC_CLIENT_ID", "SOMA_OIDC_CLIENT_SECRET", "SOMA_OIDC_REDIRECT_URL"} {
+		t.Setenv(name, "")
+	}
+	if code := serveCommand(nil); code != 2 {
+		t.Fatalf("serve without OIDC = %d, want 2", code)
+	}
+	t.Setenv("SOMA_TOKEN", "old-token")
+	if code := serveCommand(nil); code != 2 {
+		t.Fatalf("serve with SOMA_TOKEN = %d, want 2", code)
+	}
+	if code := serveCommand([]string{"--multi-user"}); code != 2 {
+		t.Fatalf("serve --multi-user = %d, want 2", code)
+	}
+}
+
+func TestServeRefusesUnlinkedAccounts(t *testing.T) {
+	f := newOIDCFixture(t) // sets the SOMA_OIDC_* variables
+	t.Setenv("SOMA_HOME", f.login.root)
+	t.Setenv("SOMA_TOKEN", "")
+	data, err := os.ReadFile(server.UsersPath(f.login.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlinked := strings.Replace(string(data), `"users": {`, `"users": {"old": {"tokenHash": "sha256:aa", "created": "2026-12-07T10:00:00Z"},`, 1)
+	if err := os.WriteFile(server.UsersPath(f.login.root), []byte(unlinked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	code := serveCommand([]string{"--listen", "127.0.0.1:0"})
+	os.Stderr = stderr
+	w.Close()
+	msg, _ := io.ReadAll(r)
+	if code != 1 || !strings.Contains(string(msg), "no OIDC identity") || !strings.Contains(string(msg), "old") {
+		t.Fatalf("serve with an unlinked account = %d: %s", code, msg)
+	}
+	if after, _ := os.ReadFile(server.UsersPath(f.login.root)); string(after) != unlinked {
+		t.Fatal("users.json changed although serve refused to start")
+	}
+}
+
 func TestUserAndLoginCLI(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SOMA_HOME", dir)
-	t.Setenv("SOMA_TOKEN", "")
-
-	// serveCommand refuses when neither SOMA_TOKEN nor users.json nor SOMA_MULTI_USER exists.
-	if code := serveCommand(nil); code != 2 {
-		t.Fatalf("serveCommand without token or users.json = %d, want 2", code)
+	if _, err := server.OIDCUser(dir, "https://idp.example", "alice-subject", "alice"); err != nil {
+		t.Fatal(err)
 	}
 
-	// serveCommand refuses when both SOMA_MULTI_USER=1 and SOMA_TOKEN are set.
-	t.Setenv("SOMA_MULTI_USER", "1")
-	t.Setenv("SOMA_TOKEN", "conflict-token")
-	if code := serveCommand(nil); code != 2 {
-		t.Fatalf("serveCommand with SOMA_MULTI_USER=1 and SOMA_TOKEN = %d, want 2", code)
-	}
-	t.Setenv("SOMA_MULTI_USER", "")
-	t.Setenv("SOMA_TOKEN", "")
-
-	// Add user via CLI.
-	if code := userCommand([]string{"add", "alice"}); code != 0 {
-		t.Fatalf("userCommand(add alice) = %d, want 0", code)
-	}
-	if !server.HasUsersFile(dir) {
-		t.Fatal("users.json was not created")
-	}
-
-	// serveCommand refuses when both users.json and SOMA_TOKEN are set.
-	t.Setenv("SOMA_TOKEN", "conflict-token")
-	if code := serveCommand(nil); code != 2 {
-		t.Fatalf("serveCommand with both users.json and SOMA_TOKEN = %d, want 2", code)
-	}
-	t.Setenv("SOMA_TOKEN", "")
-
-	// loginDirs requires --user when users.json exists.
+	// Credentials always go to an account.
 	if _, _, code := loginDirs(""); code != 2 {
-		t.Fatalf("loginDirs(\"\") with users.json = %d, want 2", code)
+		t.Fatalf("loginDirs(\"\") = %d, want 2", code)
 	}
 	if _, _, code := loginDirs("unknown"); code != 1 {
 		t.Fatalf("loginDirs(unknown) = %d, want 1", code)
@@ -54,38 +76,19 @@ func TestUserAndLoginCLI(t *testing.T) {
 		t.Fatalf("loginDirs(alice) = (%q, %q, %d)", base, target, code)
 	}
 
-	// List, rotate, passwd, tokens, revoke, remove --purge.
+	// Accounts are no longer managed locally.
+	for _, args := range [][]string{{"add", "bob"}, {"passwd", "alice"}, {"rotate-token", "alice"}, {"link-oidc", "alice", "https://idp.example", "s"}, {"unlink-oidc", "alice"}} {
+		if code := userCommand(args); code != 2 {
+			t.Errorf("userCommand(%q) = %d, want 2", args, code)
+		}
+	}
+	if store, _ := server.LoadUsers(dir); len(store.Users) != 1 {
+		t.Fatalf("users = %v", store.Users)
+	}
+
 	if code := userCommand([]string{"list"}); code != 0 {
 		t.Fatalf("userCommand(list) = %d, want 0", code)
 	}
-	if code := userCommand([]string{"rotate-token", "alice"}); code != 0 {
-		t.Fatalf("userCommand(rotate-token alice) = %d, want 0", code)
-	}
-
-	// Set password via --password-stdin.
-	oldStdin := os.Stdin
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = w.WriteString("my-test-password\n")
-	w.Close()
-	os.Stdin = r
-	code = userCommand([]string{"passwd", "--password-stdin", "alice"})
-	os.Stdin = oldStdin
-	r.Close()
-	if code != 0 {
-		t.Fatalf("userCommand(passwd --password-stdin alice) = %d, want 0", code)
-	}
-	store, err := server.LoadUsers(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !server.VerifyPassword(store.Users["alice"].PasswordHash, "my-test-password") {
-		t.Fatal("password hash did not verify after soma user passwd")
-	}
-
-	// Mint a token, list via CLI, revoke via CLI.
 	ct, _, err := server.MintToken(server.UserDir(dir, "alice"), "axon", "test-laptop", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +103,6 @@ func TestUserAndLoginCLI(t *testing.T) {
 	if err != nil || len(toks) != 1 || toks[0].RevokedAt == nil {
 		t.Fatalf("tokens after CLI revoke = %+v, %v", toks, err)
 	}
-
 	if code := userCommand([]string{"remove", "alice", "--purge"}); code != 0 {
 		t.Fatalf("userCommand(remove alice --purge) = %d, want 0", code)
 	}

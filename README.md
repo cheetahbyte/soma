@@ -51,11 +51,11 @@ Soma preserves axon's existing file formats. It doesn't migrate credentials or m
 
 ## Single sign-on
 
-Multi-user servers can use [Authentik through OpenID Connect](docs/oidc.md). Explicit identity links preserve existing user data and credentials. Local passwords and tokens remain supported.
+Soma signs people in only through [Authentik with OpenID Connect](docs/oidc.md). An identity's first sign-in creates its account; Soma issues client tokens to the programs a person approves. There are no local passwords, root tokens, or single-user mode.
 
 ## HTTP libraries
 
-Create a handler with `server.New(server.Options{Root: root, Token: token})`, then serve its `Handler()` with Go's HTTP server. Call `Shutdown(ctx)` when stopping the embedding program. The handler requires a bearer token and the `Soma-Protocol` version header on every request.
+Create a handler with `server.NewMulti(server.MultiOptions{Root: root, BrowserUser: lookup, BrowserLoginURL: loginURL})`, then serve its `Handler()` with Go's HTTP server. `BrowserUser` returns the account of a request's SSO session; `soma serve` provides it from its OIDC sign-in. Create accounts with `server.OIDCUser`. Call `Shutdown(ctx)` when stopping the embedding program. The handler requires a client token and the `Soma-Protocol` version header on every API request.
 
 Configure a remote provider in the asking program's `models.json`:
 
@@ -72,7 +72,7 @@ Configure a remote provider in the asking program's `models.json`:
 }
 ```
 
-Set `SOMA_TOKEN` to the server's token. `upstream` defaults to the entry's name. Without an explicit model list, call `provider.FetchModels` to discover models and cache the upstream's conversation capability. Explicit model entries retain their overrides while inheriting cached server metadata.
+Set `SOMA_TOKEN` to one of your client tokens, for example one that `axon login` obtained. `upstream` defaults to the entry's name. Without an explicit model list, call `provider.FetchModels` to discover models and cache the upstream's conversation capability. Explicit model entries retain their overrides while inheriting cached server metadata.
 
 Streaming replies preserve deltas, messages, usage, and provider error kinds. The client treats quiet or incomplete streams as network errors. Abort recovery requires a later implementation task.
 
@@ -103,7 +103,7 @@ The server appends one line to `<root>/usage.jsonl` for each provider call whose
 
 ### Dashboard
 
-In multi-user mode with [single sign-on](docs/oidc.md), `GET /dashboard` shows a linked, signed-in user the whole instance's usage over the last 7, 30, or 90 days (`?days=`, default 30): cost, tokens, requests, cache hit rate, and median time to first token against the period before; daily cost per person; and a table per upstream and model with time-to-first-token percentiles and failed replies. It reads every user's usage log and notes logs that were trimmed within the period. Days follow the server's time zone. Without a session it redirects to the SSO login; without OIDC it returns `404`.
+`GET /dashboard` shows a person signed in through [SSO](docs/oidc.md) the whole instance's usage over the last 7, 30, or 90 days (`?days=`, default 30): cost, tokens, requests, cache hit rate, and median time to first token against the period before; daily cost per person; and a table per upstream and model with time-to-first-token percentiles and failed replies. It reads every user's usage log and notes logs that were trimmed within the period. Days follow the server's time zone. Without a session it redirects to the SSO login.
 
 ### Tracing
 
@@ -126,18 +126,17 @@ go build ./cmd/soma
 
 Commands:
 
-- `soma serve [--listen <addr>] [--hostname <name>] [--multi-user]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). In single-user mode it requires `SOMA_TOKEN`; in multi-user mode (when `<root>/users.json` exists or `--multi-user` / `SOMA_MULTI_USER=1` is set) it authenticates each user by their own token and refuses to start if `SOMA_TOKEN` is also set. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
-- `soma user add <name> | list | rotate-token <name> | remove [--purge] <name>` manages users in `<root>/users.json` for multi-user mode. Each user gets an isolated root under `<root>/users/<name>` (with per-user `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`) while inheriting provider definitions from `<root>/models.json`.
-- `soma login [--user <name>] codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the root (or the user's root), then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
-- `soma login [--user <name>] melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
-- `soma login [--user <name>] claude` runs `claude auth login` (with `CLAUDE_CONFIG_DIR` isolated to `<root>/users/<name>/claude-config` when `--user` is given).
+- `soma serve [--listen ADDR] [--hostname NAME]` serves the HTTP API on `--listen` (default `127.0.0.1:7662`). It requires the `SOMA_OIDC_*` variables and refuses to start while `SOMA_TOKEN` is set or while any account in `<root>/users.json` has no OIDC identity; on start it drops root token and password hashes left by earlier versions. When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname` (default `soma`) and serves on port 80 there, keeping the Tailscale state in `<root>/tailscale`. On `SIGTERM` or `SIGINT` it shuts down and exits with status 0.
+- `soma user list`, `soma user tokens NAME`, `soma user revoke NAME TOKEN_ID`, and `soma user remove [--purge] NAME` list accounts and their client tokens, revoke a client token, and remove an account. Accounts are created by their first SSO sign-in. Each account has an isolated root under `<root>/users/NAME` (with its own `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`) and inherits provider definitions from `<root>/models.json`.
+- `soma login --user NAME codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the account's root, then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
+- `soma login --user NAME melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
+- `soma login --user NAME claude` runs `claude auth login` with `CLAUDE_CONFIG_DIR` set to `<root>/users/NAME/claude-config`.
 - `soma version` prints the version.
 
 Environment:
 
-- `SOMA_HOME`: the root holding `models.json`, `auth.json`, the caches, and the usage log `usage.jsonl`. Defaults to `~/.soma`.
-- `SOMA_TOKEN`: the bearer token every request must carry in single-user mode.
-- `SOMA_MULTI_USER`: set to `1` (or `true`) to start `soma serve` in multi-user mode even before `users.json` exists.
+- `SOMA_HOME`: the root holding `users.json`, the shared `models.json`, the caches, and the accounts under `users/`. Defaults to `~/.soma`.
+- `SOMA_OIDC_ISSUER`, `SOMA_OIDC_CLIENT_ID`, `SOMA_OIDC_CLIENT_SECRET`, `SOMA_OIDC_REDIRECT_URL`: the required Authentik settings; see [Sign in to Soma with Authentik](docs/oidc.md).
 - `TS_AUTHKEY`: optional Tailscale auth key.
 
 ## Checks

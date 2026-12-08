@@ -24,9 +24,10 @@ const (
 )
 
 type oauthBackend struct {
-	multiUser       bool
-	verify          func(username, secret string) (user string, userRoot string, ok bool, err error)
-	browserUser     func(*http.Request) (string, error)
+	// browserUser is the trusted SSO session lookup; "" means no session.
+	browserUser func(*http.Request) (string, error)
+	// userRoot resolves a signed-in user's account; ok is false when it is gone.
+	userRoot        func(user string) (root string, ok bool, err error)
 	browserLoginURL string
 }
 
@@ -79,12 +80,9 @@ func newOAuthHandler(backend oauthBackend) *oauthHandler {
 	return h
 }
 
-// verify gives explicit credentials priority. An empty secret reaches the
-// backend only after a trusted browser identity has been established.
-func (h *oauthHandler) verify(r *http.Request, username, secret string) (string, string, bool, error) {
-	if secret != "" {
-		return h.backend.verify(username, secret)
-	}
+// verify returns the account of the request's SSO session. A POST must also
+// come from this origin.
+func (h *oauthHandler) verify(r *http.Request) (string, string, bool, error) {
 	if h.backend.browserUser == nil {
 		return "", "", false, nil
 	}
@@ -101,7 +99,7 @@ func (h *oauthHandler) verify(r *http.Request, username, secret string) (string,
 	if !ValidUsername(user) {
 		return "", "", false, errors.New("invalid browser identity")
 	}
-	user, root, ok, err := h.backend.verify(user, "")
+	root, ok, err := h.backend.userRoot(user)
 	if err == nil && !ok {
 		err = errors.New("invalid browser identity")
 	}

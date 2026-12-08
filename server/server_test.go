@@ -62,12 +62,12 @@ func startGatewayAt(t *testing.T, root string, pc config.ProviderConfig, o serve
 	if err := os.WriteFile(filepath.Join(root, "models.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	o.Root, o.Token = root, token
+	o.Root = root
 	s, err := server.New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := httptest.NewServer(s.Handler())
+	h := httptest.NewServer(server.TokenHandler(s, token))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -388,29 +388,6 @@ func TestQuietStreamIsNetworkError(t *testing.T) {
 	var pe *soma.ProviderError
 	if !errors.As(err, &pe) || pe.Kind != soma.ErrNetwork || !strings.Contains(pe.Message, "soma") || !strings.Contains(pe.Message, g.srv.URL) {
 		t.Fatalf("quiet stream error = %v", err)
-	}
-}
-
-func TestTokenRequired(t *testing.T) {
-	if _, err := server.New(server.Options{Root: t.TempDir()}); err == nil {
-		t.Fatal("server started without a token")
-	}
-}
-
-func TestAuthenticationGuardsEveryRoute(t *testing.T) {
-	g := startGateway(t, modelConfig("http://127.0.0.1:1"), server.Options{})
-	for _, route := range []struct{ method, path string }{
-		{http.MethodPost, "/v1/stream"},
-		{http.MethodGet, "/v1/info?upstream=test"},
-		{http.MethodPost, "/v1/endrun"},
-		{http.MethodPost, "/v1/abort"},
-		{http.MethodPut, "/v1/blobs/hash"},
-		{http.MethodGet, "/v1/usage"},
-	} {
-		res := rawRequest(t, g, route.method, route.path, `{}`, strconv.Itoa(wire.Version), "wrong")
-		if res.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s %s: status %d", route.method, route.path, res.StatusCode)
-		}
 	}
 }
 

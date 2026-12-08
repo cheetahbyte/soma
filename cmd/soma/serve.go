@@ -20,24 +20,15 @@ import (
 
 const httpShutdownLimit = 10 * time.Second
 
-func envBool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
-	case "1", "true", "yes":
-		return true
-	}
-	return false
-}
-
 func serveCommand(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:7662", "address to serve on")
 	hostname := fs.String("hostname", "soma", "host name on the tailnet")
-	multiFlag := fs.Bool("multi-user", envBool("SOMA_MULTI_USER"), "run in multi-user mode even before users.json exists")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>] [--multi-user]")
+		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>]")
 		return 2
 	}
 	dir, err := root()
@@ -45,14 +36,8 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	token := os.Getenv("SOMA_TOKEN")
-	multi := *multiFlag || server.HasUsersFile(dir)
-	if multi && token != "" {
-		fmt.Fprintln(os.Stderr, "soma: multi-user mode and SOMA_TOKEN are both active; unset SOMA_TOKEN for multi-user mode or disable multi-user mode for single-user")
-		return 2
-	}
-	if !multi && token == "" {
-		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is not set (or set SOMA_MULTI_USER=1 / add users with \"soma user add <name>\")")
+	if os.Getenv("SOMA_TOKEN") != "" {
+		fmt.Fprintln(os.Stderr, "soma: SOMA_TOKEN is no longer used; accounts sign in with OIDC only. Unset it and set the SOMA_OIDC_* variables")
 		return 2
 	}
 	login, err := oidcFromEnv(context.Background(), dir)
@@ -60,25 +45,21 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	if login != nil && !multi {
-		fmt.Fprintln(os.Stderr, "soma: OIDC requires multi-user mode")
+	if login == nil {
+		fmt.Fprintln(os.Stderr, "soma: OIDC is not configured; set SOMA_OIDC_ISSUER, SOMA_OIDC_CLIENT_ID, SOMA_OIDC_CLIENT_SECRET, and SOMA_OIDC_REDIRECT_URL")
 		return 2
 	}
+	unlinked, err := server.MigrateUsers(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "soma:", err)
+		return 1
+	}
+	if len(unlinked) > 0 {
+		fmt.Fprintf(os.Stderr, "soma: these accounts have no OIDC identity and can no longer sign in: %s. Remove them with \"soma user remove <name>\" (their data stays on disk) before starting\n", strings.Join(unlinked, ", "))
+		return 1
+	}
 	trace.InitFromEnv(soma.Version)
-	var s interface {
-		Handler() http.Handler
-		Shutdown(context.Context) error
-	}
-	if multi {
-		opts := server.MultiOptions{Root: dir}
-		if login != nil {
-			opts.BrowserUser = login.browserUser
-			opts.BrowserLoginURL = oidcLoginPath
-		}
-		s, err = server.NewMulti(opts)
-	} else {
-		s, err = server.New(server.Options{Root: dir, Token: token})
-	}
+	s, err := server.NewMulti(server.MultiOptions{Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: oidcLoginPath})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
@@ -92,10 +73,7 @@ func serveCommand(args []string) int {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1
 	}
-	handler := s.Handler()
-	if login != nil {
-		handler = login.wrap(handler)
-	}
+	handler := login.wrap(s.Handler())
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
 	served := make(chan error, 2)
 	go func() { served <- hs.Serve(ln) }()

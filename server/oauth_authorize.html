@@ -9,8 +9,9 @@
   h1 { font-size: 1.25rem; margin-bottom: 0.5rem; }
   .meta { background: #f5f5f5; padding: 12px; border-radius: 6px; margin: 16px 0; font-size: 0.9rem; }
   .err { color: #b91c1c; background: #fee2e2; padding: 10px 12px; border-radius: 6px; margin: 12px 0; font-size: 0.9rem; }
+  a.button { display: block; text-align: center; text-decoration: none; margin-top: 16px; padding: 10px; background: #111; color: #fff; border-radius: 6px; font-size: 1rem; }
   label { display: block; margin-top: 12px; font-size: 0.9rem; font-weight: 500; }
-  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 4px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 4px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; }
   button { margin-top: 16px; width: 100%; padding: 10px; background: #111; color: #fff; border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; }
 </style>
 </head>
@@ -30,17 +31,10 @@
     <input type="hidden" name="state" value="{{.State}}">
     <input type="hidden" name="label" value="{{.Label}}">
     {{if .BrowserUser}}
-    {{else if .MultiUser}}
-    <label for="username">Username</label>
-    <input id="username" name="username" type="text" autocomplete="username" required autofocus>
-    <label for="password">Password or Root Token</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    {{else}}
-    <label for="password">Server Token</label>
-    <input id="password" name="password" type="password" required autofocus>
+    <button type="submit">Approve as {{.BrowserUser}}</button>
+    {{else if .LoginURL}}
+    <a class="button" href="{{.LoginURL}}">Sign in with SSO</a>
     {{end}}
-    <button type="submit">Approve{{if .BrowserUser}} as {{.BrowserUser}}{{end}}</button>
-    {{if .LoginURL}}<a href="{{.LoginURL}}">Sign in with SSO</a>{{end}}
   </form>
 </body>
 </html>

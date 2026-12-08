@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	loginUsage   = "usage: soma login [--user <name>] codex | melious --stdin | claude"
+	loginUsage   = "usage: soma login --user <name> codex | melious --stdin | claude"
 	meliousCheck = 20 * time.Second
 	codexList    = 20 * time.Second
 	maxKeyBytes  = 4096
@@ -33,7 +33,7 @@ const (
 
 func loginCommand(args []string) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
-	user := fs.String("user", "", "user name in multi-user mode")
+	user := fs.String("user", "", "account to store the credentials for")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -48,7 +48,7 @@ func loginCommand(args []string) int {
 	case len(rest) == 2 && rest[0] == config.MeliousProvider && rest[1] == "--stdin":
 		return meliousLogin(dir)
 	case len(rest) == 1 && rest[0] == "claude":
-		return claudeLogin(dir, *user != "")
+		return claudeLogin(dir)
 	}
 	fmt.Fprintln(os.Stderr, loginUsage)
 	return 2
@@ -61,11 +61,8 @@ func loginDirs(user string) (baseDir, targetDir string, code int) {
 		return "", "", 1
 	}
 	if user == "" {
-		if server.HasUsersFile(baseDir) {
-			fmt.Fprintln(os.Stderr, "soma: users.json exists; pass --user <name> to log in a user")
-			return "", "", 2
-		}
-		return baseDir, baseDir, 0
+		fmt.Fprintln(os.Stderr, loginUsage)
+		return "", "", 2
 	}
 	if !server.ValidUsername(user) {
 		fmt.Fprintf(os.Stderr, "soma: invalid username %q\n", user)
@@ -77,7 +74,7 @@ func loginDirs(user string) (baseDir, targetDir string, code int) {
 		return "", "", 1
 	}
 	if _, ok := store.Users[user]; !ok {
-		fmt.Fprintf(os.Stderr, "soma: user %q does not exist (run \"soma user add %s\" first)\n", user, user)
+		fmt.Fprintf(os.Stderr, "soma: user %q does not exist (it is created when its owner first signs in with SSO)\n", user)
 		return "", "", 1
 	}
 	return baseDir, server.UserDir(baseDir, user), 0
@@ -168,7 +165,7 @@ func meliousLogin(dir string) int {
 	return 0
 }
 
-func claudeLogin(dir string, isolate bool) int {
+func claudeLogin(dir string) int {
 	if _, err := exec.LookPath("claude"); err != nil {
 		fmt.Fprintln(os.Stderr, "soma: claude is not on PATH; install Claude Code first")
 		return 1
@@ -177,20 +174,18 @@ func claudeLogin(dir string, isolate bool) int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if isolate {
-		cfgDir := filepath.Join(dir, "claude-config")
-		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
-			fmt.Fprintln(os.Stderr, "soma:", err)
-			return 1
-		}
-		var env []string
-		for _, kv := range os.Environ() {
-			if k, _, _ := strings.Cut(kv, "="); k != "CLAUDE_CONFIG_DIR" {
-				env = append(env, kv)
-			}
-		}
-		cmd.Env = append(env, "CLAUDE_CONFIG_DIR="+cfgDir)
+	cfgDir := filepath.Join(dir, "claude-config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "soma:", err)
+		return 1
 	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); k != "CLAUDE_CONFIG_DIR" {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(env, "CLAUDE_CONFIG_DIR="+cfgDir)
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

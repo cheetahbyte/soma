@@ -26,7 +26,8 @@ type MultiOptions struct {
 	ArtifactCacheBytes int64
 	UsageLogBytes      int64
 	Exporter           trace.Exporter // nil falls back to trace.DefaultExporter()
-	// BrowserUser is a trusted session lookup; an empty user means no session.
+	// BrowserUser is the trusted SSO session lookup; an empty user means no
+	// session. Without it, nobody can approve clients or open the dashboard.
 	BrowserUser     func(*http.Request) (string, error)
 	BrowserLoginURL string
 }
@@ -48,7 +49,8 @@ type Multi struct {
 	done    chan struct{}
 }
 
-// NewMulti creates a multi-user router backed by <o.Root>/users.json.
+// NewMulti creates the router backed by <o.Root>/users.json. Requests
+// authenticate with client tokens; accounts are created by OIDCUser.
 func NewMulti(o MultiOptions) (*Multi, error) {
 	if o.Root == "" {
 		return nil, errors.New("soma: root is not set")
@@ -67,26 +69,17 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		done:    make(chan struct{}),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
-		multiUser:       true,
 		browserUser:     o.BrowserUser,
 		browserLoginURL: o.BrowserLoginURL,
-		verify: func(username, secret string) (string, string, bool, error) {
-			if !ValidUsername(username) {
-				return "", "", false, nil
-			}
+		userRoot: func(user string) (string, bool, error) {
 			users, err := m.loadUsers()
 			if err != nil {
-				return "", "", false, err
+				return "", false, err
 			}
-			rec, ok := users[username]
-			if !ok {
-				return "", "", false, nil
+			if _, ok := users[user]; !ok {
+				return "", false, nil
 			}
-			// Empty secrets reach this backend only after trusted browser authentication.
-			if secret != "" && !VerifyUserCredentials(rec, secret) {
-				return "", "", false, nil
-			}
-			return username, UserDir(m.o.Root, username), true, nil
+			return UserDir(m.o.Root, user), true, nil
 		},
 	})
 	return m, nil
@@ -131,11 +124,7 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	matched := ""
 	var identity authIdentity
-	for name, rec := range users {
-		if rec.TokenHash != "" && subtle.ConstantTimeCompare([]byte(rec.TokenHash), want) == 1 {
-			matched = name
-			identity = authIdentity{User: name, Client: "root"}
-		}
+	for name := range users {
 		toks, err := m.tokens.load(UserDir(m.o.Root, name))
 		if err != nil {
 			continue
@@ -219,7 +208,6 @@ func (m *Multi) userServer(name string) (*Server, error) {
 		ArtifactCacheBytes:  m.o.ArtifactCacheBytes,
 		UsageLogBytes:       m.o.UsageLogBytes,
 		Exporter:            m.o.Exporter,
-		skipTokenCheck:      true,
 	})
 	if err != nil {
 		return nil, err

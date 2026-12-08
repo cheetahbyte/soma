@@ -18,15 +18,12 @@ import (
 
 func TestOAuthBrowserIdentity(t *testing.T) {
 	root := t.TempDir()
-	aliceToken, err := server.AddUser(root, "alice")
+	aliceToken, err := server.AddTestUser(root, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bobToken, err := server.AddUser(root, "bob")
+	bobToken, err := server.AddTestUser(root, "bob")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.SetUserPassword(root, "bob", "bob-password"); err != nil {
 		t.Fatal(err)
 	}
 	m, err := server.NewMulti(server.MultiOptions{
@@ -104,8 +101,8 @@ func TestOAuthBrowserIdentity(t *testing.T) {
 		}
 	}
 	resp, body := request("GET", authorizePath, "", nil)
-	if resp.StatusCode != 200 || !strings.Contains(body, `name="password"`) {
-		t.Fatalf("local form: %d %s", resp.StatusCode, body)
+	if resp.StatusCode != 200 || strings.Contains(body, `name="password"`) || strings.Contains(body, "Approve") {
+		t.Fatalf("signed-out page offers more than SSO: %d %s", resp.StatusCode, body)
 	}
 	assertLogin(body, authorizePath)
 	assertConsent(authorizePath)
@@ -158,20 +155,18 @@ func TestOAuthBrowserIdentity(t *testing.T) {
 		}
 	}
 	exchange(url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "code_verifier": {verifier}, "redirect_uri": {params.Get("redirect_uri")}, "client_id": {"browser-test"}}, "alice")
-	// Explicit credentials still take precedence, even over an invalid browser session.
-	origin = ""
-	for _, secret := range []string{bobToken, "bob-password"} {
-		params.Set("password", secret)
-		resp, body = request("POST", "/oauth/authorize", "error", params)
-		if resp.StatusCode != 302 {
-			t.Fatalf("local credentials: %d %s", resp.StatusCode, body)
+	// Credentials in the form approve nothing, with a broken session or none.
+	for _, session := range []string{"error", ""} {
+		params.Set("password", bobToken)
+		resp, body = request("POST", "/oauth/authorize", session, params)
+		if resp.StatusCode < 400 || resp.Header.Get("Location") != "" {
+			t.Fatalf("form credentials with session %q accepted: %d %s", session, resp.StatusCode, body)
 		}
 	}
-	origin = ts.URL
 	params.Set("password", "wrong")
-	resp, body = request("POST", "/oauth/authorize?"+url.Values{"state": {"safe"}}.Encode(), "alice", params)
+	resp, body = request("POST", "/oauth/authorize?"+url.Values{"state": {"safe"}}.Encode(), "", params)
 	if resp.StatusCode != 401 {
-		t.Fatalf("wrong local password bypassed: %d", resp.StatusCode)
+		t.Fatalf("signed-out approval: %d", resp.StatusCode)
 	}
 	safeParams, _ := url.ParseQuery(params.Encode())
 	safeParams.Del("username")
