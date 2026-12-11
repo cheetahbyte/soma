@@ -336,6 +336,7 @@ func TestMultiAuthenticationGuardsEveryRoute(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/stream"},
 		{http.MethodGet, "/v1/info?upstream=test"},
+		{http.MethodPost, "/v1/info?upstream=test"},
 		{http.MethodPost, "/v1/endrun"},
 		{http.MethodPost, "/v1/abort"},
 		{http.MethodPut, "/v1/blobs/hash"},

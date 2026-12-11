@@ -138,6 +138,32 @@ const codexModelList = `{"models":[` +
 	`"supported_reasoning_levels":[{"effort":"low","description":"Fast"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}]},` +
 	`{"slug":"plain","context_window":128000,"visibility":"list","priority":2,"supported_reasoning_levels":[]}]}`
 
+func TestInfoDiscoversVersionGatedCodexModels(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Observed upstream behavior: 0.169.0 omits Astra 6.3; 0.177.1 lists it.
+		if r.URL.Query().Get("client_version") != "0.177.1" {
+			io.WriteString(w, `{"models":[]}`)
+			return
+		}
+		io.WriteString(w, `{"models":[{"slug":"gpt-6.3-astra","visibility":"list","context_window":272000}]}`)
+	}))
+	defer upstream.Close()
+	root := t.TempDir()
+	writeModels(t, root, `{"providers":{"chatgpt":{"api":"codex","baseUrl":`+strconv.Quote(upstream.URL)+`}}}`)
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+	res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream=chatgpt", "", strconv.Itoa(wire.Version), token)
+	defer res.Body.Close()
+	var info wire.Info
+	if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || len(info.Models) != 1 || info.Models[0].ID != "gpt-6.3-astra" {
+		t.Fatalf("info status %d, models %+v; want gpt-6.3-astra", res.StatusCode, info.Models)
+	}
+}
+
 func TestInfoListsCodexModels(t *testing.T) {
 	model := testmodel.Start(nil)
 	defer model.Close()
@@ -178,8 +204,8 @@ func TestInfoListsCodexModels(t *testing.T) {
 		t.Fatalf("%d model list requests, want 1", len(reqs))
 	}
 	r := reqs[0]
-	if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") != openai.CodexClientVersion || openai.CodexClientVersion != "0.169.0" {
-		t.Errorf("model list request %s, want /codex/models?client_version=0.169.0", r.URL)
+	if r.URL.Path != "/codex/models" || r.URL.Query().Get("client_version") != openai.CodexClientVersion {
+		t.Errorf("model list request %s, want /codex/models?client_version=%s", r.URL, openai.CodexClientVersion)
 	}
 	for k, v := range map[string]string{"Authorization": "Bearer " + login.Access, "Chatgpt-Account-Id": "acct_test", "X-Extra": "1"} {
 		if got := r.Header.Get(k); got != v {
@@ -195,6 +221,70 @@ func TestInfoListsCodexModels(t *testing.T) {
 	info("chatgpt")
 	if n := len(model.ModelRequests()); n != 1 || len(model.Requests()) != 0 {
 		t.Errorf("%d model list requests and %d model requests after a cached list and explicit models, want 1 and 0", n, len(model.Requests()))
+	}
+}
+
+func TestInfoRefreshesCodexCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		cached config.Catalog
+	}{
+		{"on demand", http.MethodPost, config.Catalog{Fetched: time.Now(), Models: []config.ModelInfo{{ID: "old"}}}},
+		{"after fifteen minutes", http.MethodGet, config.Catalog{Fetched: time.Now().Add(-15 * time.Minute), Models: []config.ModelInfo{{ID: "old"}}}},
+		{"on demand after failure", http.MethodPost, config.Catalog{Fetched: time.Now(), Error: "previous failure"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := testmodel.Start(nil)
+			defer model.Close()
+			model.SetModels(`{"models":[{"slug":"new","visibility":"list","context_window":272000}]}`)
+			root := t.TempDir()
+			writeModels(t, root, `{"providers":{"chatgpt":{"api":"codex","baseUrl":`+strconv.Quote(model.URL)+`}}}`)
+			saveLogin(t, root)
+			if err := config.SaveCatalog(root, "chatgpt", tc.cached); err != nil {
+				t.Fatal(err)
+			}
+			g := serveRoot(t, root, server.Options{})
+			if tc.method == http.MethodPost && tc.cached.Error == "" {
+				res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream=chatgpt", "", strconv.Itoa(wire.Version), token)
+				var info wire.Info
+				if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusOK || len(info.Models) != 1 || info.Models[0].ID != "old" {
+					t.Fatalf("GET did not retain the fresh cached model: status %d, %+v", res.StatusCode, info.Models)
+				}
+			}
+			for _, method := range []string{tc.method, http.MethodGet} {
+				res := rawRequest(t, g, method, "/v1/info?upstream=chatgpt", "", strconv.Itoa(wire.Version), token)
+				var info wire.Info
+				if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+					res.Body.Close()
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusOK || len(info.Models) != 1 || info.Models[0].ID != "new" {
+					t.Fatalf("%s status %d, models %+v; want refreshed model", method, res.StatusCode, info.Models)
+				}
+			}
+		})
+	}
+}
+
+func TestInfoRefreshKeepsExplicitModels(t *testing.T) {
+	root := t.TempDir()
+	writeModels(t, root, `{"providers":{"chatgpt":{"api":"codex","baseUrl":"http://127.0.0.1:1","models":[{"id":"pinned"}]}}}`)
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+	res := rawRequest(t, g, http.MethodPost, "/v1/info?upstream=chatgpt", "", strconv.Itoa(wire.Version), token)
+	defer res.Body.Close()
+	var info wire.Info
+	if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || len(info.Models) != 1 || info.Models[0].ID != "pinned" {
+		t.Fatalf("refresh status %d, models %+v; want explicit model", res.StatusCode, info.Models)
 	}
 }
 

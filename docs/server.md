@@ -92,8 +92,16 @@ It reads every account's usage log and notes logs that were trimmed within the p
 
 The page is the web app in [`src/`](web.md), embedded in the binary. It reads `GET /dashboard/api` with the same `days` and `view` parameters, which returns the numbers as JSON to a signed-in browser and `401` otherwise.
 
+## Model catalogs
+
+Live model catalogs expire after 15 minutes. Soma refreshes an expired catalog on the next catalog request, not on a background timer. Failed fetches are cached for 10 minutes. Pricing metadata from models.dev retains its separate 24-hour lifetime.
+
+To refresh immediately, send `POST /v1/info?upstream=NAME` with your client token and the current `Soma-Protocol` header. Replace `NAME` with the upstream name. This bypasses both successful and failed model-list caches and returns the updated catalog. Explicit `models` configurations remain unchanged. Other clients can retain their own cached lists; refresh those clients to see the new catalog.
+
 ## Routes
 
+- `GET /v1/info?upstream=NAME` returns the upstream's model catalog, refreshing it when expired.
+- `POST /v1/info?upstream=NAME` forces live model discovery and returns the refreshed catalog. It requires the same authentication and protocol header as GET.
 - `GET /v1/upstreams` returns `{"upstreams": [...]}`, the sorted names of all configured upstreams on the server, except `soma` entries.
 - `GET /v1/usage?after=SEQ` returns `{"id","first","next","entries"}`: the lines with a `seq` above `SEQ`, which defaults to 0, and about 1 MiB at most per response.
   - `next` is the last `seq` returned, or `SEQ` when there is none. A client ahead of the log gets the newest `seq` instead.

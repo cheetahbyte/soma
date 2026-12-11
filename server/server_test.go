@@ -23,6 +23,7 @@ import (
 	_ "github.com/cheetahbyte/soma/client"
 	"github.com/cheetahbyte/soma/config"
 	"github.com/cheetahbyte/soma/provider"
+	"github.com/cheetahbyte/soma/provider/openai"
 	"github.com/cheetahbyte/soma/server"
 	testclaude "github.com/cheetahbyte/soma/somatest/claude"
 	testmodel "github.com/cheetahbyte/soma/somatest/model"
@@ -35,7 +36,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SOMA_TEST_FAKE_CLAUDE") == "1" {
 		os.Exit(testclaude.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"name":"@openai/codex","version":"0.177.1"}`)
+	}))
+	openai.DefaultCodexVersionURL = registry.URL
+	code := m.Run()
+	registry.Close()
+	os.Exit(code)
 }
 
 type gateway struct {

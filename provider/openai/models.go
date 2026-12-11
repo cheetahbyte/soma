@@ -54,14 +54,15 @@ func (c *Client) codexModels(ctx context.Context, maxContext []string) (_ []conf
 	if cred, err = c.token(ctx, ""); err != nil {
 		return nil, err
 	}
-	resp, err := c.getModels(ctx, cred)
+	version := codexVersions.resolve(ctx)
+	resp, err := c.getModels(ctx, cred, version)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close()
 		rejected = append(rejected, cred.access)
 		if cred, err = c.token(ctx, cred.access); err != nil {
 			return nil, err
 		}
-		resp, err = c.getModels(ctx, cred)
+		resp, err = c.getModels(ctx, cred, version)
 	}
 	if err != nil {
 		return nil, err
@@ -126,8 +127,8 @@ func (m codexModel) info() config.ModelInfo {
 	return info
 }
 
-func (c *Client) getModels(ctx context.Context, cred codexCredential) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexModelsURL(c.baseURL), nil)
+func (c *Client) getModels(ctx context.Context, cred codexCredential, version string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexModelsURL(c.baseURL, version), nil)
 	if err != nil {
 		return nil, err
 	}

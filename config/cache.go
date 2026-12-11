@@ -20,7 +20,8 @@ type Catalog struct {
 }
 
 const (
-	catalogMaxAge       = 24 * time.Hour
+	catalogMaxAge       = 24 * time.Hour // models.dev pricing metadata
+	modelCatalogMaxAge  = 15 * time.Minute
 	failedCatalogMaxAge = 10 * time.Minute
 )
 
@@ -30,7 +31,7 @@ func (c Catalog) Stale(now time.Time) bool {
 	if c.Error != "" {
 		return age >= failedCatalogMaxAge
 	}
-	return age >= catalogMaxAge
+	return age >= modelCatalogMaxAge
 }
 
 func catalogPath(root, provider string) (string, error) {

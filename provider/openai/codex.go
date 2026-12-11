@@ -23,9 +23,9 @@ import (
 // local server.
 var DefaultCodexBaseURL = "https://chatgpt.com/backend-api"
 
-// CodexClientVersion is the Codex client version that the model list
-// request names, as the Codex client does.
-const CodexClientVersion = "0.169.0"
+// CodexClientVersion is the verified stable fallback when npm version
+// discovery is unavailable. OpenAI gates model visibility on this version.
+const CodexClientVersion = "0.177.1"
 
 // Pi's isTerminalRateLimitError, plus the ChatGPT backend's own codes.
 var codexLimitPattern = sync.OnceValue(func() *regexp.Regexp {
@@ -126,7 +126,7 @@ func codexURL(base string) string {
 
 // codexModelsURL resolves the model list endpoint beside codexURL's, as the
 // Codex client's models manager requests it.
-func codexModelsURL(base string) string {
+func codexModelsURL(base, version string) string {
 	base = strings.TrimRight(base, "/")
 	switch {
 	case strings.HasSuffix(base, "/codex/responses"):
@@ -134,7 +134,7 @@ func codexModelsURL(base string) string {
 	case !strings.HasSuffix(base, "/codex"):
 		base += "/codex"
 	}
-	return base + "/models?client_version=" + url.QueryEscape(CodexClientVersion)
+	return base + "/models?client_version=" + url.QueryEscape(version)
 }
 
 // codexUsageLimit maps a 429 that reports an exhausted ChatGPT plan to a

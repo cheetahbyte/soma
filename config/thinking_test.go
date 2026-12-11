@@ -90,12 +90,12 @@ func TestModelUsesCachedCatalog(t *testing.T) {
 
 func TestCatalogStale(t *testing.T) {
 	now := time.Now()
-	good := Catalog{Fetched: now.Add(-23 * time.Hour)}
+	good := Catalog{Fetched: now.Add(-15*time.Minute + time.Nanosecond)}
 	if good.Stale(now) {
-		t.Error("a good catalog is stale after 23 hours")
+		t.Error("a good catalog is stale before 15 minutes")
 	}
-	if good.Fetched = now.Add(-24*time.Hour - time.Second); !good.Stale(now) {
-		t.Error("a good catalog is not stale after 24 hours")
+	if good.Fetched = now.Add(-15 * time.Minute); !good.Stale(now) {
+		t.Error("a good catalog is not stale at 15 minutes")
 	}
 	failed := Catalog{Fetched: now.Add(-9 * time.Minute), Error: "down"}
 	if failed.Stale(now) {

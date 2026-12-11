@@ -23,7 +23,9 @@ Soma preserves axon's existing file formats. It doesn't migrate credentials or m
 
 ## ChatGPT models
 
-A provider with `"api": "codex"` and no `models` takes its models from ChatGPT's model list. `provider.FetchModels` reads it with the stored login, refreshing the token once if ChatGPT rejects it. The caller caches the result with `config.SaveCatalog`, as for other live model lists. The list is cached for 24 hours, and a failed fetch for 10 minutes.
+A provider with `"api": "codex"` and no `models` takes its models from ChatGPT's model list. `provider.FetchModels` reads it with the stored login, refreshing the token once if ChatGPT rejects it. The caller caches the result with `config.SaveCatalog`, as for other live model lists. The list is cached for 15 minutes, and a failed fetch for 10 minutes.
+
+Each catalog fetch checks npm's latest stable `@openai/codex` version for the discovery request's `client_version`. If that lookup fails, Soma uses the last successful version or its compiled fallback. The lookup never sends provider credentials to npm.
 
 - Models that ChatGPT hides from its model picker are left out.
 - The models keep ChatGPT's priority order. `SuggestedDefault` names the first model of the cached list; without a usable cached list, that provider suggests none.

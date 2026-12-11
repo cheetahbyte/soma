@@ -51,9 +51,10 @@ type Server struct {
 	artifacts *artifactStore
 	usage     *usageLog
 
-	loadMu sync.Mutex
-	cfg    *config.Config
-	stamp  stamp
+	catalogMu sync.Mutex // serializes model catalog reads and refreshes
+	loadMu    sync.Mutex
+	cfg       *config.Config
+	stamp     stamp
 
 	mu        sync.Mutex
 	closed    bool
@@ -145,6 +146,7 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/abort", s.abort)
 	s.mux.HandleFunc("POST /v1/endrun", s.endRun)
 	s.mux.HandleFunc("GET /v1/info", s.info)
+	s.mux.HandleFunc("POST /v1/info", s.info)
 	s.mux.HandleFunc("GET /v1/upstreams", s.upstreams)
 	s.mux.HandleFunc("PUT /v1/blobs/{sha256}", s.putBlob)
 	s.mux.HandleFunc("PUT /v1/artifacts/{task}/{name}", s.putArtifact)
@@ -267,8 +269,10 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	}
 	models := pc.Models
 	if pc.NeedsCatalog() {
+		s.catalogMu.Lock()
+		defer s.catalogMu.Unlock()
 		cat, ok := config.LoadCatalog(cfg.Root, name)
-		if !ok || cat.Stale(time.Now()) {
+		if r.Method == http.MethodPost || !ok || cat.Stale(time.Now()) {
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			models, err = provider.FetchModels(ctx, cfg, pc)
 			cancel()
