@@ -56,7 +56,7 @@ Streaming replies preserve deltas, messages, usage, and provider error kinds. Th
 
 Soma calculates `Usage.Cost` on the server. Configure prices on the server's upstream, not on the asking program's `soma` entry.
 
-To fill missing prices from models.dev, set `modelsDev` on the upstream in the server's `models.json`:
+The `chatgpt` provider that Soma adds after a Codex login uses OpenAI prices from models.dev automatically. If you define the provider yourself, set `modelsDev` in the server's `models.json` to enable this lookup:
 
 ```json
 {

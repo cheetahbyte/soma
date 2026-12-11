@@ -98,7 +98,30 @@ func TestLoginAfterStart(t *testing.T) {
 	}
 }
 
+func TestDefaultChatGPTReportsAstraCost(t *testing.T) {
+	pricingCatalog(t, http.StatusOK)
+	model := testmodel.Start([]testmodel.Step{{Text: "reply", InputTokens: 1000}})
+	defer model.Close()
+	base := openai.DefaultCodexBaseURL
+	openai.DefaultCodexBaseURL = model.URL
+	t.Cleanup(func() { openai.DefaultCodexBaseURL = base })
+	root := t.TempDir()
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+	req := request()
+	req.Model = "gpt-6.3-astra"
+	m, _, err := call(t, remoteUpstream(t, g, "chatgpt"), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = (1000*8 + 10*40) / 1e6
+	if m.Usage == nil || m.Usage.Cost != want {
+		t.Fatalf("remote usage = %+v, want cost %v", m.Usage, want)
+	}
+}
+
 func TestNoModelsFileOffersDefaults(t *testing.T) {
+	pricingCatalog(t, http.StatusOK)
 	t.Setenv("PATH", t.TempDir())
 	model := testmodel.Start(nil)
 	defer model.Close()

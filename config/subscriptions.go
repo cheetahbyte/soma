@@ -54,7 +54,7 @@ func (c *Config) subscriptionDefaults() string {
 	if !apis["codex"] {
 		if _, exists := c.Providers["chatgpt"]; !exists {
 			if _, loggedIn, err := auth.LoadCodex(c.Root); err == nil && loggedIn {
-				c.Providers["chatgpt"] = ProviderConfig{Name: "chatgpt", API: "codex"}
+				c.Providers["chatgpt"] = ProviderConfig{Name: "chatgpt", API: "codex", ModelsDev: "openai"}
 				names = append(names, "chatgpt")
 			}
 		}

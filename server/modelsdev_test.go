@@ -28,7 +28,10 @@ func pricingCatalog(t *testing.T, status int) *atomic.Int32 {
 		}
 		w.WriteHeader(status)
 		if status == http.StatusOK {
-			fmt.Fprint(w, `{"openai":{"models":{"m":{"cost":{"input":2,"output":10,"cache_read":0.1}}}}}`)
+			fmt.Fprint(w, `{"openai":{"models":{
+				"m":{"cost":{"input":2,"output":10,"cache_read":0.1}},
+				"gpt-6.3-astra":{"cost":{"input":8,"output":40,"cache_read":0.4}}
+			}}}`)
 		}
 	}))
 	old := config.ModelsDevURL
