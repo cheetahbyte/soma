@@ -18,6 +18,7 @@ if [ -f cmd/soma/go.mod ]; then
 	(cd cmd/soma && check)
 fi
 if command -v bun >/dev/null; then
+	cd web
 	bun install --frozen-lockfile >/dev/null
 	bun run check
 fi

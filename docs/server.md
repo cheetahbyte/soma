@@ -106,7 +106,7 @@ The dashboard shows:
 
 It reads every account's usage log and notes logs that were trimmed within the period. Days follow the server's time zone. Without a session, it redirects to the sign-in page.
 
-The page is the web app in [`src/`](web.md), embedded in the binary. It reads `GET /dashboard/api` with the same `days` and `view` parameters, which returns the numbers as JSON to a signed-in browser and `401` otherwise.
+The page is the web app in [`web/src/`](web.md), embedded in the binary. It reads `GET /dashboard/api` with the same `days` and `view` parameters, which returns the numbers as JSON to a signed-in browser and `401` otherwise.
 
 ## Model catalogs
 

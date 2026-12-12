@@ -1,10 +1,10 @@
 // Command dashboard-dev serves the dashboard's data, /dashboard/api, with
-// mock usage, for working on the web app in src/. Every request is signed in
+// mock usage, for working on the web app in web/src/. Every request is signed in
 // as "leo"; there is no real sign-in and no provider access. It also serves
-// the last web build at /dashboard; scripts/dashboard-dev.sh runs it with
+// the last web build at /dashboard; web/dev.sh runs it with
 // Vite for live reload.
 //
-//	go run ./scripts/dashboard-dev [-listen 127.0.0.1:7700] [-picture URL]
+//	go run ./cmd/dashboard-dev [-listen 127.0.0.1:7700] [-picture URL]
 package main
 
 import (

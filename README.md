@@ -11,7 +11,7 @@ To build the server and web app, you need Go 1.27.4 or later and [Bun](https://b
 1. Build the dashboard [web app](docs/web.md) and the `soma` binary from the repository root:
 
    ```sh
-   bun install && bun run build
+   (cd web && bun install && bun run build)
    go build ./cmd/soma
    ```
 
