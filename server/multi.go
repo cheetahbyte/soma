@@ -42,12 +42,13 @@ type Multi struct {
 	stamp  fileStamp
 	users  map[string]UserRecord
 
-	mu      sync.Mutex
-	closed  bool
-	idle    chan struct{} // non-nil once draining begins
-	servers map[string]*Server
-	wg      sync.WaitGroup
-	done    chan struct{}
+	mu       sync.Mutex
+	closed   bool
+	draining chan struct{}
+	idle     chan struct{} // non-nil once draining begins
+	servers  map[string]*Server
+	wg       sync.WaitGroup
+	done     chan struct{}
 }
 
 // NewMulti creates the router backed by <o.Root>/users.json. Requests
@@ -62,12 +63,13 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		return nil, err
 	}
 	m := &Multi{
-		o:       o,
-		tokens:  newTokenCache(),
-		stamp:   st,
-		users:   store.Users,
-		servers: map[string]*Server{},
-		done:    make(chan struct{}),
+		o:        o,
+		tokens:   newTokenCache(),
+		draining: make(chan struct{}),
+		stamp:    st,
+		users:    store.Users,
+		servers:  map[string]*Server{},
+		done:     make(chan struct{}),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
 		browserUser:      o.BrowserUser,
@@ -237,6 +239,7 @@ func (m *Multi) userServer(name string) (*Server, error) {
 		_ = srv.Shutdown(context.Background())
 		return existing, nil
 	}
+	srv.usage.draining = m.draining
 	m.servers[name] = srv
 	m.mu.Unlock()
 	return srv, nil
@@ -249,6 +252,7 @@ func (m *Multi) BeginDrain() <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.idle == nil {
+		close(m.draining)
 		m.idle = make(chan struct{})
 		go func() {
 			m.wg.Wait()

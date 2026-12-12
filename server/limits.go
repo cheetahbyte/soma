@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cheetahbyte/soma"
+	"github.com/cheetahbyte/soma/provider/claudecode"
 )
 
 const limitTTL = 15 * time.Minute
@@ -73,8 +74,40 @@ func (s *Server) withLimits(ctx context.Context, upstream, api string, p soma.Pr
 	})
 }
 
-func (s *Server) getLimits(w http.ResponseWriter, _ *http.Request) {
-	// Don't refresh catalogs or contact providers just to read observations.
+// Claude's stream often reports status without utilization. Probe at most
+// once per account every five minutes, outside the inference locks.
+func (s *Server) refreshClaudeLimits(ctx context.Context) {
+	if s.o.ClaudeConfigDir == "" {
+		return
+	}
+	s.loadMu.Lock()
+	pc := s.cfg.Providers["claude"]
+	stamp := s.stamp
+	if pc.API != "claude-code" || pc.Command != "" || time.Now().Before(s.nextClaudeCheck) || readStamp(s.o.Root, s.o.BaseModelsRoot) != stamp {
+		s.loadMu.Unlock()
+		return
+	}
+	s.nextClaudeCheck = time.Now().Add(5 * time.Minute)
+	s.loadMu.Unlock()
+	windows := claudecode.SubscriptionLimits(ctx, s.o.ClaudeConfigDir)
+	if len(windows) == 0 {
+		return
+	}
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	if stamp != s.stamp {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.limits == nil {
+		s.limits = make(limitCache)
+	}
+	s.limits.record("claude-code", time.Now().Unix(), windows...)
+}
+
+func (s *Server) getLimits(w http.ResponseWriter, r *http.Request) {
+	s.refreshClaudeLimits(r.Context())
 	s.loadMu.Lock()
 	current := readStamp(s.o.Root, s.o.BaseModelsRoot) == s.stamp
 	s.mu.Lock()

@@ -330,3 +330,39 @@ func TestUsageLogSurvivesRestart(t *testing.T) {
 		t.Fatalf("on a fresh root: id %q (other %q), seqs %v", u.ID, id, seqs(u))
 	}
 }
+
+func TestUsageWatchSignalsCompletedCalls(t *testing.T) {
+	model := testmodel.Start(steps(2))
+	defer model.Close()
+	g := startGateway(t, modelConfig(model.URL), server.Options{})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", g.srv.URL+"/v1/usage", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+	req.Header.Set("Accept", "text/event-stream")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatal(res.Status)
+	}
+	const hint = "data: usage\n\n"
+	for i := 0; i <= 2; i++ {
+		if i > 0 {
+			requests(t, g, 1)
+		}
+		buf := make([]byte, len(hint))
+		if _, err := io.ReadFull(res.Body, buf); err != nil || string(buf) != hint {
+			t.Fatalf("notification %d: %q, %v", i, buf, err)
+		}
+		if len(usagePage(t, g, "").Entries) != i {
+			t.Fatal("notification before append")
+		}
+	}
+}

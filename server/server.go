@@ -56,14 +56,15 @@ type Server struct {
 	cfg       *config.Config
 	stamp     stamp
 
-	mu        sync.Mutex
-	closed    bool
-	providers map[string]soma.Provider
-	limits    limitCache
-	runs      map[runKey]*run
-	pending   map[runKey]bool
-	streams   map[string]*live
-	wg        sync.WaitGroup
+	mu              sync.Mutex
+	closed          bool
+	providers       map[string]soma.Provider
+	limits          limitCache
+	nextClaudeCheck time.Time
+	runs            map[runKey]*run
+	pending         map[runKey]bool
+	streams         map[string]*live
+	wg              sync.WaitGroup
 }
 
 // stamp identifies the versions of models.json, auth.json, and any shared

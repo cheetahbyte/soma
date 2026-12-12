@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"math"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,6 +44,37 @@ func limitsRequest(t *testing.T, s *Server, method, path, body string) string {
 		t.Fatalf("%s: %d %s", path, w.Code, w.Body)
 	}
 	return strings.TrimSpace(w.Body.String())
+}
+
+func TestLimitsReadClaudeWeeklyUsageWithoutInference(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+[ "$CLAUDE_CONFIG_DIR" -ef . ] || exit 1
+read -r request
+case "$request" in
+ *'"type":"control_request"'*'"subtype":"get_usage"'*'"skip_behaviors":true'*) ;;
+ *) exit 1;;
+esac
+printf '%s\n' '{"type":"control_response","response":{"request_id":"usage-check","subtype":"success","response":{"rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":{"utilization":33,"utilization_precise":32.5,"resets_at":"2099-12-15T12:59:59.655586+00:00"}}}}}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Root: t.TempDir(), ClaudeConfigDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+	body := limitsRequest(t, s, "GET", "/v1/limits", "")
+	var got struct{ Limits []limitSnapshot }
+	if json.Unmarshal([]byte(body), &got) != nil || len(got.Limits) != 1 {
+		t.Fatalf("want weekly only, got %s", body)
+	}
+	l := got.Limits[0]
+	if l.API != "claude-code" || l.Name != "secondary" || l.UsedPercent != 32.5 || l.WindowMinutes != 10080 || l.ResetsAt != time.Date(2099, 12, 15, 12, 59, 59, 0, time.UTC).Unix() {
+		t.Fatal(l)
+	}
 }
 
 func TestLimitsExposeOnlyDefaultSubscriptionStreams(t *testing.T) {

@@ -30,9 +30,11 @@ type usageLog struct {
 	path  string
 	limit int64
 
-	mu   sync.Mutex
-	id   string
-	next int64
+	mu       sync.Mutex
+	id       string
+	next     int64
+	changed  chan struct{}
+	draining <-chan struct{}
 }
 
 type usageHeader struct {
@@ -165,6 +167,10 @@ func (u *usageLog) record(e wire.UsageEntry) {
 		return
 	}
 	u.next++
+	if u.changed != nil {
+		close(u.changed)
+		u.changed = nil
+	}
 	if info.Size()+int64(len(line))+1 > u.limit {
 		u.trim()
 	}
@@ -253,6 +259,10 @@ type usageCounts struct {
 }
 
 func (s *Server) getUsage(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Accept") == "text/event-stream" {
+		s.watchUsage(w, r)
+		return
+	}
 	var after int64
 	if v := r.URL.Query().Get("after"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
@@ -300,5 +310,48 @@ func usageEntry(upstream, api string, req soma.Request, m soma.Message, traceID,
 		ParentSpanID: parentSpanID,
 		TTFTMS:       ttftMS,
 		ElapsedMS:    elapsedMS,
+	}
+}
+
+// Subscribe before flushing each hint: a concurrent append either appears in
+// the consumer's next page or wakes this stream. Writers never wait for readers.
+func (u *usageLog) changes() <-chan struct{} {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.changed == nil {
+		u.changed = make(chan struct{})
+	}
+	return u.changed
+}
+
+func (s *Server) watchUsage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	renew := time.NewTimer(time.Minute)
+	defer renew.Stop()
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	changed := s.usage.changes()
+	frame := "data: usage\n\n"
+	for {
+		if _, err := io.WriteString(w, frame); err != nil || rc.Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-s.ctx.Done():
+			return
+		case <-s.usage.draining:
+			return
+		case <-renew.C:
+			return
+		case <-heartbeat.C:
+			frame = ": keepalive\n\n"
+		case <-changed:
+			changed = s.usage.changes()
+			frame = "data: usage\n\n"
+		}
 	}
 }

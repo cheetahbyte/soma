@@ -82,7 +82,9 @@ To enable a reporting client, set `SOMA_USAGE_REDIRECT_URL` to its exact HTTPS c
 
 The client requests `client_id=usage-export` through `/oauth/authorize` using the browser sign-in flow and PKCE with `S256`. After approval, `/oauth/token` returns `scope: usage:read`. The token can read only the owner's `/v1/whoami`, `/v1/usage`, and `/v1/limits` endpoints and revoke itself. The usage response omits session and trace identifiers. Removing the callback doesn't revoke existing grants.
 
-`GET /v1/limits` returns observed subscription windows for the default `chatgpt` and `claude` providers. Each includes the percentage used, window duration in minutes, and observation and reset times in Unix seconds. Soma discards expired readings and readings older than 15 minutes. An absent window means unknown, not zero. Reading the endpoint doesn't trigger inference.
+To watch for new records, send `GET /v1/usage` with `Accept: text/event-stream`. The stream sends `data: usage` on connection and after appends. Notifications can coalesce. On each notification, read JSON pages from your saved cursor until caught up. Reconnect when the stream ends. Soma closes streams after a minute to renew authorization and during shutdown.
+
+`GET /v1/limits` returns observed subscription windows for the default `chatgpt` and `claude` providers. Each includes the percentage used, window duration in minutes, and observation and reset times in Unix seconds. Soma discards expired readings and readings older than 15 minutes. An absent window means unknown, not zero. Reading the endpoint doesn't trigger inference. For the default Claude Code provider with an isolated account directory, Soma also requests structured usage from the CLI at most once every five minutes. It skips transcript analysis.
 
 ## Usage log
 
