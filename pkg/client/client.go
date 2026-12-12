@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	httpwire "github.com/cheetahbyte/soma/internal/provider/wire"
 	"github.com/cheetahbyte/soma/internal/trace"
 	"github.com/cheetahbyte/soma/pkg/config"
 	"github.com/cheetahbyte/soma/pkg/provider"
+	httpwire "github.com/cheetahbyte/soma/pkg/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/soma"
 	"github.com/cheetahbyte/soma/pkg/wire"
 )

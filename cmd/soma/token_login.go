@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/server"
 )
 
 // Single-user mode: SOMA_TOKEN signs browsers in as the one account, in

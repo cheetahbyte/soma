@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/cheetahbyte/soma/internal/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/config"
+	"github.com/cheetahbyte/soma/pkg/provider/wire"
 )
 
 // A model list larger than this is not a model list; ChatGPT's is about

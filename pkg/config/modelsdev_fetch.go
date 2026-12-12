@@ -7,7 +7,7 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/provider/wire"
+	"github.com/cheetahbyte/soma/pkg/provider/wire"
 )
 
 // ModelsDevURL is the public catalog. Only the test build can change it.

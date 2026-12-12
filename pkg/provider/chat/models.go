@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cheetahbyte/soma/internal/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/config"
+	"github.com/cheetahbyte/soma/pkg/provider/wire"
 )
 
 // A catalog larger than this is not a model list.

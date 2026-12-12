@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/server"
 )
 
 const usageCallback = "https://reports.example/oauth/callback"

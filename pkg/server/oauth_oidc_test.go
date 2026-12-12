@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/server"
 )
 
 func TestOAuthBrowserIdentity(t *testing.T) {

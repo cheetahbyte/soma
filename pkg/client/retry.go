@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	httpwire "github.com/cheetahbyte/soma/internal/provider/wire"
+	httpwire "github.com/cheetahbyte/soma/pkg/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/wire"
 )
 

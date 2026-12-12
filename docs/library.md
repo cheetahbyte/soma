@@ -6,13 +6,17 @@
 
 The module path stays `github.com/cheetahbyte/soma`. Import the core package as `github.com/cheetahbyte/soma/pkg/soma`. For the other public packages, insert `/pkg` after the module path. For example, change `github.com/cheetahbyte/soma/client` to `github.com/cheetahbyte/soma/pkg/client`.
 
-The `auth`, `server`, `toolserver`, `trace`, and `provider/wire` packages are now internal. External programs can't import them. To run the server, use [the Soma CLI](server.md).
+The `trace` package is now internal. External programs can't import it. To run the server, use [the Soma CLI](server.md).
 
 ## Public packages
 
 - `pkg/soma` defines requests, messages, streaming deltas, provider interfaces, and errors.
 - `pkg/config` reads `models.json` under a caller-supplied root and handles model information and caches.
 - `pkg/provider` holds the registry. Import `pkg/provider/openai`, `pkg/provider/chat`, or `pkg/provider/claudecode` to register their providers.
+- `pkg/auth` handles provider logins and credentials.
+- `pkg/server` provides the HTTP gateway.
+- `pkg/toolserver` serves tools over loopback HTTP.
+- `pkg/provider/wire` contains shared HTTP and protocol helpers.
 - `pkg/client` registers the remote `soma` provider and its model lister.
 - `pkg/wire` defines the versioned JSON protocol.
 - `pkg/somatest` contains scripted model, chat, Claude, and login fakes for local tests.

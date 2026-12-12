@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/server"
 	"github.com/cheetahbyte/soma/internal/trace"
+	"github.com/cheetahbyte/soma/pkg/server"
 	"github.com/cheetahbyte/soma/pkg/soma"
 )
 

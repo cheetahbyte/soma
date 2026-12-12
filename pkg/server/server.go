@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/auth"
 	"github.com/cheetahbyte/soma/internal/trace"
+	"github.com/cheetahbyte/soma/pkg/auth"
 	"github.com/cheetahbyte/soma/pkg/config"
 	"github.com/cheetahbyte/soma/pkg/provider"
 	_ "github.com/cheetahbyte/soma/pkg/provider/chat"

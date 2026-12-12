@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cheetahbyte/soma/internal/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/config"
+	"github.com/cheetahbyte/soma/pkg/provider/wire"
 	"github.com/cheetahbyte/soma/pkg/soma"
 )
 

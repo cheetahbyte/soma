@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Breaking:** Public Go packages moved under `pkg/`. The server and its private helpers moved under `internal/`. See [Update imports](docs/library.md#update-imports).
+- **Breaking:** Public Go packages moved under `pkg/`. Dashboard calculations and tracing moved under `internal/`. See [Update imports](docs/library.md#update-imports).
 
 - The dashboard is a web app in `web/src/` (React, TanStack Router and Query, Tailwind CSS, shadcn/ui), embedded in the `soma` binary. It reads its numbers from `GET /dashboard/api`. Build it with Bun before building `soma`; the `Dockerfile` does this. The chart shows each day's breakdown on hover.
 - Single-user mode is back for people hosting Soma for themselves. With only `SOMA_TOKEN` set (16 characters or more) and no OIDC, `soma serve` serves one account, `owner`, and browsers sign in at `/oauth/login` with the token to approve programs and open the dashboard. Programs still get client tokens; the token isn't an API key. Setting both `SOMA_TOKEN` and OIDC, or other accounts in `users.json`, stops the server from starting.

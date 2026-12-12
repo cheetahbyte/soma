@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/toolserver"
 	"github.com/cheetahbyte/soma/pkg/config"
 	"github.com/cheetahbyte/soma/pkg/provider"
 	"github.com/cheetahbyte/soma/pkg/soma"
+	"github.com/cheetahbyte/soma/pkg/toolserver"
 )
 
 const (

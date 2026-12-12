@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/server"
 	"github.com/cheetahbyte/soma/pkg/config"
+	"github.com/cheetahbyte/soma/pkg/server"
 	"github.com/cheetahbyte/soma/pkg/soma"
 	testmodel "github.com/cheetahbyte/soma/pkg/somatest/model"
 	"github.com/cheetahbyte/soma/pkg/wire"

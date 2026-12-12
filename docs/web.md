@@ -2,7 +2,7 @@
 
 The usage dashboard at `/dashboard` lives in `web/`, with its source in `web/src/`. It's a single-page app built with Vite, React, TypeScript, TanStack Router and Query, Tailwind CSS 4, and shadcn/ui. The chart uses shadcn's `Chart`, which wraps Recharts. Changed numbers roll to their new values with `@scritto/react`.
 
-Soma's Go server does the work: it checks the browser session, computes the numbers, and serves them as JSON at `/dashboard/api`. The handler is in `internal/server/dashboard.go`, and `internal/dashboard/` computes the usage summaries. The app only fetches and draws that JSON, and validates it with Zod in `web/src/lib/api.ts`. The view and period controls are shadcn `Tabs`.
+Soma's Go server does the work: it checks the browser session, computes the numbers, and serves them as JSON at `/dashboard/api`. The handler is in `pkg/server/dashboard.go`, and `internal/dashboard/` computes the usage summaries. The app only fetches and draws that JSON, and validates it with Zod in `web/src/lib/api.ts`. The view and period controls are shadcn `Tabs`.
 
 ## Build
 

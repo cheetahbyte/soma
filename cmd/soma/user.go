@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/server"
 )
 
 const userUsage = `usage: soma user <subcommand>

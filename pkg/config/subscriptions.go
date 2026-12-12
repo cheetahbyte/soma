@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cheetahbyte/soma/internal/auth"
+	"github.com/cheetahbyte/soma/pkg/auth"
 )
 
 // MeliousProvider is the name of the provider that a Melious login adds,
