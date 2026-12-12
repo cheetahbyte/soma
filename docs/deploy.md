@@ -51,7 +51,7 @@ The build copies the whole repository, including `go.work` and `go.work.sum`, be
 
 ## Allow time for restarts
 
-Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=150` to cover the two-minute drain and up to ten seconds of cleanup. [Railway's default](https://docs.railway.com/reference/variables) gives the process zero seconds between `SIGTERM` and `SIGKILL`. The setting protects the deployment that receives it, not the instance it replaces.
+Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=270` for up to four minutes of draining. Soma reserves 30 seconds for cleanup and platform overhead. A value of `150` allows two minutes of draining. [Railway's default](https://docs.railway.com/reference/variables) gives the process zero seconds between `SIGTERM` and `SIGKILL`. The setting protects the deployment that receives it, not the instance it replaces.
 
 [Railway services with volumes](https://docs.railway.com/volumes/reference) can still have downtime. Update clients before restarting the server. An interrupted stream can't be replayed safely if the provider already accepted the request.
 

@@ -300,6 +300,10 @@ func TestClientMarksRetryAfterFailedStream(t *testing.T) {
 	var mu sync.Mutex
 	var flags []bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/whoami" {
+			w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+			return
+		}
 		var body wire.StreamRequest
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)

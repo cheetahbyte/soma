@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,9 +20,19 @@ import (
 )
 
 const (
-	drainLimit        = 2 * time.Minute
+	defaultDrainLimit = 2 * time.Minute
 	httpShutdownLimit = 10 * time.Second
 )
+
+// Reserve 10 seconds for cleanup and 20 seconds for platform overhead.
+// Keep the total below the client's five-minute reconnect window.
+func drainLimit(seconds string) time.Duration {
+	n, err := strconv.Atoi(seconds)
+	if err != nil || n <= 0 {
+		return defaultDrainLimit
+	}
+	return max(0, time.Duration(min(n, 270)-30)*time.Second)
+}
 
 func serveCommand(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -109,7 +120,7 @@ func serveCommand(args []string) int {
 		// Keep both listeners up so new work gets a retryable response.
 		select {
 		case <-s.BeginDrain():
-		case <-time.After(drainLimit):
+		case <-time.After(drainLimit(os.Getenv("RAILWAY_DEPLOYMENT_DRAINING_SECONDS"))):
 			fmt.Fprintln(os.Stderr, "soma: drain timed out; canceling active requests")
 			hs.Close()
 		}

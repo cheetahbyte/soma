@@ -17,7 +17,7 @@ const retryWindow = 5 * time.Minute
 
 type drainKey struct{}
 
-// WithDrainWait registers a callback for explicit server shutdowns. Each
+// WithDrainWait registers a callback for shutdowns and recovery probes. Each
 // affected request reports true before waiting and false when the handshake
 // resumes or fails. Concurrent requests can call notify concurrently.
 func WithDrainWait(ctx context.Context, notify func(bool)) context.Context {
@@ -82,7 +82,7 @@ func (c *client) open(ctx context.Context, b *backoff, method, path string, body
 		if wait >= time.Until(b.until) {
 			return nil, err
 		}
-		if draining && notify != nil && !b.waiting {
+		if (draining || path == "/v1/whoami") && notify != nil && !b.waiting {
 			b.waiting = true
 			notify(true)
 			defer func() { b.waiting = false; notify(false) }()
@@ -98,18 +98,26 @@ func (c *client) open(ctx context.Context, b *backoff, method, path string, body
 		// During a restart a proxy may serve 502s. Wait those out on a
 		// safe read, not a POST whose execution would be ambiguous.
 		if draining && method != http.MethodGet {
-			probe, err := c.open(b.caller, b, http.MethodGet, "/v1/whoami", nil)
-			if err != nil {
-				return nil, err
-			}
-			err = c.checkProtocol(probe)
-			if err == nil && probe.StatusCode != http.StatusOK {
-				err = c.responseError(probe)
-			}
-			probe.Body.Close()
-			if err != nil {
+			if err := c.waitReady(b); err != nil {
 				return nil, err
 			}
 		}
 	}
+}
+
+func (c *client) waitReady(b *backoff) error {
+	ctx, cancel := context.WithDeadline(b.caller, b.until)
+	defer cancel()
+	probe, err := c.open(ctx, b, http.MethodGet, "/v1/whoami", nil)
+	if err != nil {
+		return err
+	}
+	defer probe.Body.Close()
+	if err := c.checkProtocol(probe); err != nil {
+		return err
+	}
+	if probe.StatusCode != http.StatusOK {
+		return c.responseError(probe)
+	}
+	return nil
 }

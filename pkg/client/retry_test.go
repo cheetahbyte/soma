@@ -104,6 +104,47 @@ func TestDrainingWaitsOutGatewayDowntimeBeforeResubmitting(t *testing.T) {
 	}
 }
 
+func TestInterruptedSessionWaitsForGatewayBeforeNextStream(t *testing.T) {
+	var broken, offline, waiting atomic.Bool
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if !broken.Swap(true) {
+			w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			io.WriteString(w, `{"stream":"id"}`+"\n"+`{"delta":{"kind":"text","text":"partial"}}`+"\n")
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/whoami" {
+			if !offline.Swap(true) {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			if !waiting.Load() {
+				t.Error("gateway outage was not shown as a reconnect")
+			}
+			w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+			return
+		}
+		if !offline.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		reply(w)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	ctx = WithDrainWait(ctx, waiting.Store)
+	req := soma.Request{SessionID: "interrupted"}
+	if _, err := c.Stream(ctx, req, nil); err == nil {
+		t.Fatal("expected interrupted stream")
+	}
+	if _, err := c.Stream(ctx, req, nil); err != nil {
+		t.Fatal(err)
+	}
+	if waiting.Load() {
+		t.Fatal("still reconnecting after recovery")
+	}
+}
+
 func TestStreamRecoversFromRefusedDial(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { reply(w) })
 	closed := httptest.NewServer(nil)

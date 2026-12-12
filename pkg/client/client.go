@@ -192,7 +192,8 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 		tools[i] = wire.Tool{Name: tool.Name, Description: tool.Description, Schema: tool.Schema}
 	}
 	blobs, names := hashBlobs(req)
-	body, err := json.Marshal(wire.StreamRequest{Upstream: c.upstream, Blobs: blobs, AfterFailedStream: c.failedBefore(req.SessionID), Request: wire.Request{
+	afterFailure := c.failedBefore(req.SessionID)
+	body, err := json.Marshal(wire.StreamRequest{Upstream: c.upstream, Blobs: blobs, AfterFailedStream: afterFailure, Request: wire.Request{
 		Model: req.Model, System: req.System, Messages: messages, Tools: tools,
 		Thinking: req.Thinking, SessionID: req.SessionID, Epoch: req.Epoch,
 	}})
@@ -212,6 +213,13 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 		return soma.Message{}, callerCtx.Err()
 	}
 	retry := newBackoff(callerCtx)
+	// The caller chose to start over. Probe before posting: the old
+	// deployment may have closed the stream before its replacement started.
+	if afterFailure {
+		if err := c.waitReady(retry); err != nil {
+			return soma.Message{}, err
+		}
+	}
 	res, err := c.open(ctx, retry, http.MethodPost, "/v1/stream", body)
 	if err == nil && res.StatusCode == http.StatusConflict {
 		err = c.uploadMissing(ctx, retry, res, names, req.LoadBlob)
@@ -454,6 +462,10 @@ func (c *client) request(ctx context.Context, method, path string, body []byte) 
 
 func (c *client) checkProtocol(res *http.Response) error {
 	version := res.Header.Get(wire.HeaderProtocol)
+	if version == "" && (res.StatusCode == 502 || res.StatusCode == 503 || res.StatusCode == 504) {
+		// A proxy error does not establish whether a POST was executed.
+		return c.somaError(soma.ErrOther, res.StatusCode, "gateway unavailable; no Soma response")
+	}
 	if version == strconv.Itoa(wire.Version) {
 		return nil
 	}
