@@ -89,9 +89,10 @@ func (c *client) fetchAndCacheInfo(ctx context.Context) (wire.Info, error) {
 }
 
 func (c *client) fetchInfo(ctx context.Context) (wire.Info, error) {
-	res, err := c.request(ctx, http.MethodGet, "/v1/info?upstream="+url.QueryEscape(c.upstream), nil)
+	retry := newBackoff(ctx)
+	res, err := c.open(ctx, retry, http.MethodGet, "/v1/info?upstream="+url.QueryEscape(c.upstream), nil)
 	if err != nil {
-		return wire.Info{}, c.networkError(err)
+		return wire.Info{}, err
 	}
 	defer res.Body.Close()
 	if err := c.checkProtocol(res); err != nil {
@@ -210,9 +211,10 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 	if callerCtx.Err() != nil {
 		return soma.Message{}, callerCtx.Err()
 	}
-	res, err := c.request(ctx, http.MethodPost, "/v1/stream", body)
+	retry := newBackoff(callerCtx)
+	res, err := c.open(ctx, retry, http.MethodPost, "/v1/stream", body)
 	if err == nil && res.StatusCode == http.StatusConflict {
-		err = c.uploadMissing(ctx, res, names, req.LoadBlob)
+		err = c.uploadMissing(ctx, retry, res, names, req.LoadBlob)
 		res.Body.Close()
 		if err != nil {
 			return soma.Message{}, err
@@ -220,14 +222,14 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 		if callerCtx.Err() != nil {
 			return soma.Message{}, callerCtx.Err()
 		}
-		res, err = c.request(ctx, http.MethodPost, "/v1/stream", body)
+		res, err = c.open(ctx, retry, http.MethodPost, "/v1/stream", body)
 		if err == nil && res.StatusCode == http.StatusConflict {
 			res.Body.Close()
 			return soma.Message{}, c.somaError(soma.ErrOther, res.StatusCode, "server still lacks blobs after they were uploaded")
 		}
 	}
 	if err != nil {
-		return soma.Message{}, c.networkError(err)
+		return soma.Message{}, err
 	}
 	defer res.Body.Close()
 	timer := time.AfterFunc(c.idle, func() { cancel(httpwire.ErrStreamIdle) })
@@ -395,7 +397,7 @@ func hashBlobs(req soma.Request) (map[string]string, map[string]string) {
 	return blobs, names
 }
 
-func (c *client) uploadMissing(ctx context.Context, res *http.Response, names map[string]string, load func(string) ([]byte, error)) error {
+func (c *client) uploadMissing(ctx context.Context, retry *backoff, res *http.Response, names map[string]string, load func(string) ([]byte, error)) error {
 	if err := c.checkProtocol(res); err != nil {
 		return err
 	}
@@ -417,9 +419,9 @@ func (c *client) uploadMissing(ctx context.Context, res *http.Response, names ma
 		if err != nil {
 			return c.somaError(soma.ErrOther, 0, fmt.Sprintf("load blob %s: %v", name, err))
 		}
-		put, err := c.request(ctx, http.MethodPut, "/v1/blobs/"+h, data)
+		put, err := c.open(ctx, retry, http.MethodPut, "/v1/blobs/"+h, data)
 		if err != nil {
-			return c.networkError(err)
+			return err
 		}
 		err = c.checkProtocol(put)
 		if err == nil && put.StatusCode != http.StatusNoContent {
@@ -467,19 +469,39 @@ func (c *client) checkProtocol(res *http.Response) error {
 }
 
 func (c *client) responseError(res *http.Response) error {
-	dec := json.NewDecoder(io.LimitReader(res.Body, 1024*1024))
+	err, _ := c.decodeError(res)
+	return err
+}
+
+// decodeError returns a nonnegative retry floor only for explicit draining.
+func (c *client) decodeError(res *http.Response) (error, time.Duration) {
+	body := &io.LimitedReader{R: res.Body, N: 1024*1024 + 1}
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	var remote *wire.Error
-	err := dec.Decode(&remote)
+	// Missing or null provider must never authorize replay.
+	var envelope struct {
+		wire.Error
+		Provider *bool `json:"provider"`
+	}
+	err := dec.Decode(&envelope)
+	remote := envelope.Error
+	remote.Provider = envelope.Provider != nil && *envelope.Provider
 	if err == nil {
 		err = endJSON(dec)
 	}
-	if err == nil && remote != nil && remote.Kind != "" && remote.Message != "" {
+	if err == nil && body.N > 0 && res.StatusCode == http.StatusServiceUnavailable &&
+		envelope.Provider != nil && !remote.Provider && remote.Kind == string(soma.ErrDraining) &&
+		(remote.Status == 0 || remote.Status == res.StatusCode) && remote.RetryAfterMS >= 0 {
+		remote.Status = res.StatusCode
+		delay := time.Duration(min(remote.RetryAfterMS, retryWindow.Milliseconds())) * time.Millisecond
+		return c.wireError(remote), max(delay, httpwire.RetryAfter(res.Header))
+	}
+	if err == nil && remote.Kind != "" && remote.Message != "" {
 		if !remote.Provider && res.StatusCode == http.StatusUnauthorized {
 			remote.Kind = string(soma.ErrAuth)
 			remote.Status = res.StatusCode
 		}
-		return c.wireError(*remote)
+		return c.wireError(remote), -1
 	}
 	kind := soma.ErrOther
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
@@ -491,7 +513,7 @@ func (c *client) responseError(res *http.Response) error {
 	if err != nil {
 		message += ": " + err.Error()
 	}
-	return c.somaError(kind, res.StatusCode, message)
+	return c.somaError(kind, res.StatusCode, message), -1
 }
 
 func (c *client) wireError(e wire.Error) error {

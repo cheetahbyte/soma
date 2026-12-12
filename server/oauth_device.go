@@ -100,6 +100,10 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 
 	clientID := strings.TrimSpace(p.ClientID)
 	label := strings.TrimSpace(p.Label)
+	if clientID == usageClientID {
+		writeOAuthError(w, http.StatusBadRequest, "unauthorized_client", errReservedClient.Error())
+		return
+	}
 	if clientID == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "client_id is required")
 		return

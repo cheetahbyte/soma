@@ -235,6 +235,23 @@ func (u *usageLog) read(after int64) (wire.Usage, error) {
 	return res, nil
 }
 
+// Allowlist reporting fields separately from the full diagnostic log.
+type usageReportEntry struct {
+	Seq   int64       `json:"seq"`
+	Time  time.Time   `json:"time"`
+	API   string      `json:"api"`
+	Model string      `json:"model"`
+	Usage usageCounts `json:"usage"`
+}
+
+type usageCounts struct {
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheRead  int `json:"cacheRead"`
+	CacheWrite int `json:"cacheWrite"`
+	Reasoning  int `json:"reasoning"`
+}
+
 func (s *Server) getUsage(w http.ResponseWriter, r *http.Request) {
 	var after int64
 	if v := r.URL.Query().Get("after"); v != "" {
@@ -251,7 +268,22 @@ func (s *Server) getUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(res)
+	id, _ := authIdentityFromContext(r.Context())
+	if id.Client != usageClientID {
+		json.NewEncoder(w).Encode(res)
+		return
+	}
+	entries := make([]usageReportEntry, len(res.Entries))
+	for i, e := range res.Entries {
+		u := e.Usage
+		entries[i] = usageReportEntry{e.Seq, e.Time, e.API, e.Model, usageCounts{u.Input, u.Output, u.CacheRead, u.CacheWrite, u.Reasoning}}
+	}
+	json.NewEncoder(w).Encode(struct {
+		ID      string             `json:"id"`
+		First   int64              `json:"first"`
+		Next    int64              `json:"next"`
+		Entries []usageReportEntry `json:"entries"`
+	}{res.ID, res.First, res.Next, entries})
 }
 
 func usageEntry(upstream, api string, req soma.Request, m soma.Message, traceID, spanID, parentSpanID string, ttftMS, elapsedMS int64) wire.UsageEntry {

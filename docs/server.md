@@ -14,12 +14,18 @@ go build ./cmd/soma
   - It requires either the `SOMA_OIDC_*` variables or, for [single-user mode](single-user.md), `SOMA_TOKEN`, but not both.
   - With OIDC, it refuses to start while any account in `<root>/users.json` has no OIDC identity. On start, it drops root token and password hashes left by earlier versions.
   - When `TS_AUTHKEY` is set, it also joins the tailnet as `--hostname`, which defaults to `soma`, and serves on port 80 there. It keeps the Tailscale state in `<root>/tailscale`.
-  - On `SIGTERM` or `SIGINT`, it shuts down and exits with status 0.
+  - On `SIGTERM` or `SIGINT`, it stops accepting new work and waits up to two minutes for active requests. It then cancels unfinished work and shuts down.
 - `soma user list`, `soma user tokens NAME`, `soma user revoke NAME TOKEN_ID`, and `soma user remove [--purge] NAME` list accounts and their client tokens, revoke a client token, and remove an account.
 - `soma login --user NAME codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the account's root, then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
 - `soma login --user NAME melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
 - `soma login --user NAME claude` runs `claude auth login` with `CLAUDE_CONFIG_DIR` set to `<root>/users/NAME/claude-config`.
 - `soma version` prints the version.
+
+## Restarts
+
+While requests finish, Soma rejects new work with HTTP `503`, `Retry-After: 3`, and a JSON error with `provider: false`, `kind: "draining"`, and `retryAfterMs: 3000`. This response means Soma didn't send the request to a provider.
+
+The Go client retries these rejections and connection failures that occur before dispatch, with backoff and jitter. After a drain response, the client checks `GET /v1/whoami` before resubmitting inference. Retries stop after five minutes or earlier if the caller cancels or reaches its deadline. Catalog requests retain their shorter timeout. The client never automatically replays an interrupted inference stream or a provider error.
 
 ## Accounts
 
@@ -69,6 +75,14 @@ The `chatgpt` provider that Soma adds after a Codex login uses OpenAI prices fro
 The server refreshes opted-in catalogs before it handles an upstream request, when data is missing or older than 24 hours. Concurrent requests share the refresh. A failed refresh keeps the older rates and waits 10 minutes before it retries. No timer runs while the server is idle.
 
 Explicit model prices take precedence over catalog prices. Without usable prices, replies still report tokens, but the cost is zero. For ChatGPT subscriptions, the cost estimates equivalent API usage, not a subscription charge.
+
+## Read-only usage export
+
+To enable a reporting client, set `SOMA_USAGE_REDIRECT_URL` to its exact HTTPS callback URL without a query or fragment. Leave it unset to disable new grants.
+
+The client requests `client_id=usage-export` through `/oauth/authorize` using the browser sign-in flow and PKCE with `S256`. After approval, `/oauth/token` returns `scope: usage:read`. The token can read only the owner's `/v1/whoami`, `/v1/usage`, and `/v1/limits` endpoints and revoke itself. The usage response omits session and trace identifiers. Removing the callback doesn't revoke existing grants.
+
+`GET /v1/limits` returns observed subscription windows for the default `chatgpt` and `claude` providers. Each includes the percentage used, window duration in minutes, and observation and reset times in Unix seconds. Soma discards expired readings and readings older than 15 minutes. An absent window means unknown, not zero. Reading the endpoint doesn't trigger inference.
 
 ## Usage log
 

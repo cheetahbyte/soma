@@ -18,7 +18,10 @@ import (
 	"github.com/cheetahbyte/soma/trace"
 )
 
-const httpShutdownLimit = 10 * time.Second
+const (
+	drainLimit        = 2 * time.Minute
+	httpShutdownLimit = 10 * time.Second
+)
 
 func serveCommand(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -102,6 +105,14 @@ func serveCommand(args []string) int {
 	code := 0
 	select {
 	case <-ctx.Done():
+		stop() // A second signal can interrupt the drain.
+		// Keep both listeners up so new work gets a retryable response.
+		select {
+		case <-s.BeginDrain():
+		case <-time.After(drainLimit):
+			fmt.Fprintln(os.Stderr, "soma: drain timed out; canceling active requests")
+			hs.Close()
+		}
 	case err := <-served:
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		code = 1
@@ -112,7 +123,7 @@ func serveCommand(args []string) int {
 	defer cancel()
 	httpDone := make(chan error, 1)
 	go func() { httpDone <- hs.Shutdown(httpCtx) }()
-	if err := s.Shutdown(context.Background()); err != nil {
+	if err := s.Shutdown(httpCtx); err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		code = 1
 	}

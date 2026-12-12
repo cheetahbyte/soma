@@ -276,15 +276,20 @@ func TestShutdownEndsProcesses(t *testing.T) {
 	if running(starts[0].Pid) {
 		t.Fatal("Shutdown returned while the held claude process still runs")
 	}
-	_, _, err := call(t, p, request())
-	var pe *soma.ProviderError
-	if !errors.As(err, &pe) || pe.Status != http.StatusServiceUnavailable {
-		t.Fatalf("request to a shut-down handler = %v, want its refusal", err)
+	// Inspect the refusal directly: a client retries draining responses.
+	res := rawRequest(t, g, http.MethodPost, "/v1/stream", `{}`, strconv.Itoa(wire.Version), token)
+	var refusal wire.Error
+	if err := json.NewDecoder(res.Body).Decode(&refusal); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusServiceUnavailable || refusal.Kind != string(soma.ErrDraining) {
+		t.Fatalf("shut-down handler returned %d, %+v", res.StatusCode, refusal)
 	}
 	g.srv.Close()
-	_, _, err = call(t, p, request())
-	if !errors.As(err, &pe) || pe.Kind != soma.ErrNetwork {
-		t.Fatalf("request after the listener closed = %v, want a connection error", err)
+	retryCtx, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer stop()
+	if _, err := p.Stream(retryCtx, request(), nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("request after listener closed = %v, want caller deadline", err)
 	}
 	if len(c.starts(t)) != 1 {
 		t.Fatal("a request after shutdown started claude")

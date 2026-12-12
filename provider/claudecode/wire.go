@@ -46,9 +46,7 @@ type event struct {
 	totalCost float64
 	allTokens int // tokens of every request Claude Code counts in totalCost
 
-	overage  bool
-	status   string
-	resetsAt int64
+	rate *rateLimitInfo
 
 	attempt    int
 	maxRetries int
@@ -112,9 +110,11 @@ type mcpServer struct {
 }
 
 type rateLimitInfo struct {
-	Status         string `json:"status"`
-	ResetsAt       int64  `json:"resetsAt"`
-	IsUsingOverage bool   `json:"isUsingOverage"`
+	RateLimitType  string          `json:"rateLimitType"`
+	Utilization    json.RawMessage `json:"utilization"`
+	Status         string          `json:"status"`
+	ResetsAt       int64           `json:"resetsAt"`
+	IsUsingOverage bool            `json:"isUsingOverage"`
 }
 
 type line struct {
@@ -200,7 +200,7 @@ func parseLine(data []byte) (event, error) {
 		return event{kind: evResult, isError: l.IsError, text: text, totalCost: l.TotalCostUSD, allTokens: all}, nil
 	case "rate_limit_event":
 		if i := l.RateLimitInfo; i != nil {
-			return event{kind: evRateLimit, overage: i.IsUsingOverage, status: i.Status, resetsAt: i.ResetsAt}, nil
+			return event{kind: evRateLimit, rate: i}, nil
 		}
 	}
 	return event{}, nil

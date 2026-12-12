@@ -56,6 +56,7 @@ type ErrorKind string
 const (
 	ErrRateLimit       ErrorKind = "rate_limit"
 	ErrServer          ErrorKind = "server"
+	ErrDraining        ErrorKind = "draining"
 	ErrContextOverflow ErrorKind = "context_overflow"
 	ErrAuth            ErrorKind = "auth"
 	ErrOther           ErrorKind = "other"

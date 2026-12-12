@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -96,6 +97,28 @@ func (c *Client) codexHeaders(h http.Header, req soma.Request, cred codexCredent
 	h.Set("OpenAI-Beta", "responses=experimental")
 	if req.SessionID != "" {
 		h.Set("session-id", req.SessionID)
+	}
+}
+
+func reportCodexLimits(ctx context.Context, h http.Header) {
+	var windows []soma.LimitWindow
+	for _, name := range []string{"primary", "secondary"} {
+		prefix := "x-codex-" + name + "-"
+		used, err := strconv.ParseFloat(h.Get(prefix+"used-percent"), 64)
+		if err != nil || math.IsNaN(used) || used < 0 || used > 100 {
+			continue
+		}
+		w := soma.LimitWindow{Name: name, UsedPercent: used}
+		if n, err := strconv.Atoi(h.Get(prefix + "window-minutes")); err == nil && n > 0 {
+			w.WindowMinutes = n
+		}
+		if t, err := strconv.ParseInt(h.Get(prefix+"reset-at"), 10, 64); err == nil && t > 0 {
+			w.ResetsAt = t
+		}
+		windows = append(windows, w)
+	}
+	if len(windows) > 0 {
+		soma.ReportLimits(ctx, windows...)
 	}
 }
 

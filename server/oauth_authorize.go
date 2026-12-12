@@ -19,7 +19,7 @@ type authorizeParams struct {
 	Label               string
 }
 
-func validateAuthorizeParams(p authorizeParams) (*url.URL, error) {
+func (h *oauthHandler) validateAuthorizeParams(p authorizeParams) (*url.URL, error) {
 	if p.ResponseType != "code" {
 		return nil, errors.New("response_type must be code")
 	}
@@ -38,8 +38,31 @@ func validateAuthorizeParams(p authorizeParams) (*url.URL, error) {
 	if strings.TrimSpace(p.CodeChallenge) == "" {
 		return nil, errors.New("code_challenge is required")
 	}
-	return validateLoopbackRedirectURI(p.RedirectURI)
+	callback := h.backend.usageRedirectURL
+	if p.UsageOnly() {
+		if callback == "" || p.RedirectURI != callback || strings.ContainsAny(callback, "?# ") {
+			return nil, errors.New("invalid usage redirect_uri")
+		}
+		u, err := url.Parse(callback)
+		if err != nil || u.Hostname() == "" || u.User != nil {
+			return nil, errors.New("invalid usage redirect_uri")
+		}
+		if u.Scheme == "https" {
+			return u, nil
+		}
+		return validateLoopbackRedirectURI(callback)
+	}
+	u, err := validateLoopbackRedirectURI(p.RedirectURI)
+	if err == nil && callback != "" {
+		// A query string must not turn the reporting callback into a full-access one.
+		if registered, err := url.Parse(callback); err == nil && registered.Scheme == u.Scheme && strings.EqualFold(registered.Host, u.Host) && registered.Path == u.Path {
+			return nil, errors.New("redirect_uri reserved for usage-export")
+		}
+	}
+	return u, err
 }
+
+func (p authorizeParams) UsageOnly() bool { return p.ClientID == usageClientID }
 
 //go:embed oauth_authorize.html
 var authorizeHTML string
@@ -64,7 +87,7 @@ func (h *oauthHandler) getAuthorize(w http.ResponseWriter, r *http.Request) {
 		State:               q.Get("state"),
 		Label:               strings.TrimSpace(q.Get("label")),
 	}
-	if _, err := validateAuthorizeParams(p); err != nil {
+	if _, err := h.validateAuthorizeParams(p); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
@@ -96,7 +119,7 @@ func (h *oauthHandler) postAuthorize(w http.ResponseWriter, r *http.Request) {
 		State:               r.FormValue("state"),
 		Label:               strings.TrimSpace(r.FormValue("label")),
 	}
-	redir, err := validateAuthorizeParams(p)
+	redir, err := h.validateAuthorizeParams(p)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return

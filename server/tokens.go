@@ -20,6 +20,8 @@ import (
 
 const TokensFileName = "tokens.json"
 
+var errReservedClient = errors.New("soma: usage-export requires browser authorization")
+
 // ErrTokenNotFound is returned when a token ID does not exist in tokens.json.
 var ErrTokenNotFound = errors.New("soma: token not found")
 
@@ -106,6 +108,13 @@ func LoadTokens(userRoot string) (*TokenStore, error) {
 // its SHA-256 hash in tokens.json, and returns the record and plaintext token.
 // A zero ttl creates a non-expiring token.
 func MintToken(userRoot, client, label string, ttl time.Duration) (ClientToken, string, error) {
+	if strings.TrimSpace(client) == usageClientID {
+		return ClientToken{}, "", errReservedClient
+	}
+	return mintToken(userRoot, client, label, ttl)
+}
+
+func mintToken(userRoot, client, label string, ttl time.Duration) (ClientToken, string, error) {
 	client = strings.TrimSpace(client)
 	label = strings.TrimSpace(label)
 	if client == "" {
@@ -307,6 +316,20 @@ type authIdentity struct {
 	TokenID string
 }
 
+// The persisted client ID fixes the restriction even if the callback is removed.
+func (id authIdentity) allowsUsageRequest(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet:
+		switch r.URL.Path {
+		case "/v1/usage", "/v1/limits", "/v1/whoami":
+			return true
+		}
+	case http.MethodDelete:
+		return id.TokenID != "" && r.URL.Path == "/v1/tokens/"+id.TokenID
+	}
+	return false
+}
+
 type authIdentityKey struct{}
 
 func withAuthIdentity(ctx context.Context, id authIdentity) context.Context {
@@ -365,6 +388,10 @@ func (s *Server) postToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, plaintext, err := MintToken(s.o.Root, body.Client, body.Label, time.Duration(body.TTLSeconds)*time.Second)
+	if errors.Is(err, errReservedClient) {
+		writeError(w, http.StatusBadRequest, false, err)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, false, err)
 		return

@@ -21,6 +21,10 @@
     <div><strong>Client:</strong> {{.ClientID}}</div>
     {{if .Label}}<div><strong>Label:</strong> {{.Label}}</div>{{end}}
   </div>
+  {{if .UsageOnly}}
+  <p><strong>Read-only reporting access</strong> for {{.RedirectURI}}</p>
+  <p>Until revoked, this client can read your username, account limits and token counts by time, API and model. It cannot read conversations, run models or create tokens. It can revoke its own access.</p>
+  {{end}}
   {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
   <form method="POST" action="/oauth/authorize">
     <input type="hidden" name="response_type" value="{{.ResponseType}}">

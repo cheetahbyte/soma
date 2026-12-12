@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	usageClientID       = "usage-export"
 	authCodeTTL         = 60 * time.Second
 	deviceCodeTTL       = 10 * time.Minute
 	devicePollInterval  = 2
@@ -27,8 +28,9 @@ type oauthBackend struct {
 	// browserUser is the trusted SSO session lookup; "" means no session.
 	browserUser func(*http.Request) (string, error)
 	// userRoot resolves a signed-in user's account; ok is false when it is gone.
-	userRoot        func(user string) (root string, ok bool, err error)
-	browserLoginURL string
+	userRoot         func(user string) (root string, ok bool, err error)
+	browserLoginURL  string
+	usageRedirectURL string
 }
 
 type authCodeEntry struct {

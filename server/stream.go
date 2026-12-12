@@ -115,6 +115,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			abandon(p, key.session)
 		}
 	}
+	ctx = s.withLimits(ctx, body.Upstream, pc.API, p)
 	lines := make(chan wire.Line, 64)
 	finished := make(chan struct{})
 	quit := make(chan struct{})

@@ -59,6 +59,7 @@ type Server struct {
 	mu        sync.Mutex
 	closed    bool
 	providers map[string]soma.Provider
+	limits    limitCache
 	runs      map[runKey]*run
 	pending   map[runKey]bool
 	streams   map[string]*live
@@ -153,6 +154,7 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("GET /v1/artifacts/{task}/{name}", s.getArtifact)
 	s.mux.HandleFunc("DELETE /v1/artifacts/{task}", s.deleteArtifact)
 	s.mux.HandleFunc("GET /v1/usage", s.getUsage)
+	s.mux.HandleFunc("GET /v1/limits", s.getLimits)
 	s.mux.HandleFunc("POST /v1/tokens", s.postToken)
 	s.mux.HandleFunc("GET /v1/tokens", s.getTokens)
 	s.mux.HandleFunc("DELETE /v1/tokens/{id}", s.deleteToken)
@@ -179,7 +181,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		writeError(w, http.StatusServiceUnavailable, false, errors.New("soma: server is shutting down"))
+		writeDraining(w)
 		return
 	}
 	s.wg.Add(1)
@@ -207,6 +209,7 @@ func (s *Server) config() (*config.Config, error) {
 		s.cfg, s.stamp = cfg, st
 		s.mu.Lock()
 		s.providers = map[string]soma.Provider{}
+		s.limits = nil
 		s.mu.Unlock()
 	}
 	config.RefreshModelsDev(s.cfg)

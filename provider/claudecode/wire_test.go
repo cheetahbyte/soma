@@ -53,7 +53,7 @@ func TestParseLine(t *testing.T) {
 		{
 			"rate limit",
 			`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1794920400,"rateLimitType":"seven_day","overageStatus":"rejected","isUsingOverage":true},"session_id":"s"}`,
-			event{kind: evRateLimit, overage: true, status: "allowed", resetsAt: 1794920400},
+			event{kind: evRateLimit, rate: &rateLimitInfo{IsUsingOverage: true, Status: "allowed", ResetsAt: 1794920400, RateLimitType: "seven_day"}},
 		},
 		{
 			"retry",

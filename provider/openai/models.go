@@ -68,6 +68,7 @@ func (c *Client) codexModels(ctx context.Context, maxContext []string) (_ []conf
 		return nil, err
 	}
 	defer resp.Body.Close()
+	reportCodexLimits(ctx, resp.Header)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("model list request failed: HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}

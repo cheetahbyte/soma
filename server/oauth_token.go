@@ -48,6 +48,7 @@ type tokenExchangeResponse struct {
 	TokenID     string `json:"token_id"`
 	User        string `json:"user"`
 	Client      string `json:"client"`
+	Scope       string `json:"scope,omitempty"`
 }
 
 func (h *oauthHandler) postToken(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +96,11 @@ func (h *oauthHandler) exchangeAuthCode(w http.ResponseWriter, req tokenExchange
 		return
 	}
 
-	ct, plaintext, err := MintToken(entry.UserRoot, entry.ClientID, entry.Label, 0)
+	var scope string
+	if entry.ClientID == usageClientID {
+		scope = "usage:read"
+	}
+	ct, plaintext, err := mintToken(entry.UserRoot, entry.ClientID, entry.Label, 0)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue token")
 		return
@@ -107,6 +112,7 @@ func (h *oauthHandler) exchangeAuthCode(w http.ResponseWriter, req tokenExchange
 		TokenID:     ct.ID,
 		User:        entry.User,
 		Client:      entry.ClientID,
+		Scope:       scope,
 	})
 }
 

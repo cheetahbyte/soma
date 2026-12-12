@@ -127,7 +127,7 @@ func (p *Provider) Stream(ctx context.Context, req soma.Request, onDelta func(so
 	}
 	pr := p.get(req.SessionID)
 	if pr != nil {
-		pr.drain()
+		pr.drain(ctx)
 		if pr.overage && !p.allowExtra {
 			p.drop(req.SessionID, pr)
 			return soma.Message{}, &soma.ProviderError{Kind: soma.ErrQuota, Message: "Claude Code reports that requests are billed as extra usage beyond the plan; stopped before the next request. Set allowExtraUsage on the provider to continue."}
@@ -283,9 +283,33 @@ func (pr *proc) handle(ctx context.Context, toolUseID, name string, args json.Ra
 	return r
 }
 
+func (pr *proc) recordRate(ctx context.Context, info *rateLimitInfo) {
+	pr.sawRate = true
+	pr.overage = pr.overage || info.IsUsingOverage
+
+	// Utilization is optional. A missing or malformed fraction must not
+	// look like zero usage or prevent overage detection.
+	var fraction *float64
+	if json.Unmarshal(info.Utilization, &fraction) != nil || fraction == nil || *fraction < 0 || *fraction > 1 {
+		return
+	}
+	w := soma.LimitWindow{UsedPercent: *fraction * 100, ResetsAt: max(0, info.ResetsAt)}
+	switch info.RateLimitType {
+	case "five_hour":
+		w.Name, w.WindowMinutes = "primary", 5*60
+	case "seven_day":
+		w.Name, w.WindowMinutes = "secondary", 7*24*60
+	case "seven_day_opus", "seven_day_sonnet":
+		w.Name, w.WindowMinutes = info.RateLimitType, 7*24*60
+	default:
+		return
+	}
+	soma.ReportLimits(ctx, w)
+}
+
 // drain reads what the process wrote since the last reply ended, for its
 // rate limit events.
-func (pr *proc) drain() {
+func (pr *proc) drain(ctx context.Context) {
 	for {
 		select {
 		case l, ok := <-pr.lines:
@@ -293,8 +317,7 @@ func (pr *proc) drain() {
 				return
 			}
 			if ev, _ := parseLine(l); ev.kind == evRateLimit {
-				pr.sawRate = true
-				pr.overage = pr.overage || ev.overage
+				pr.recordRate(ctx, ev.rate)
 			}
 		default:
 			return
@@ -305,7 +328,7 @@ func (pr *proc) drain() {
 // settle waits briefly after a reply that ends in tool calls for the rate
 // limit event that follows it, which Claude Code writes once per process; it
 // is the only line that can come before the calls are answered.
-func (pr *proc) settle() {
+func (pr *proc) settle(ctx context.Context) {
 	if pr.sawRate {
 		return
 	}
@@ -318,8 +341,7 @@ func (pr *proc) settle() {
 				return
 			}
 			if ev, _ := parseLine(l); ev.kind == evRateLimit {
-				pr.sawRate = true
-				pr.overage = pr.overage || ev.overage
+				pr.recordRate(ctx, ev.rate)
 				return
 			}
 		case <-t.C:
@@ -422,16 +444,13 @@ func readReply(ctx context.Context, pr *proc, req soma.Request, onDelta func(som
 				s.toolStop = ev.stopReason == "tool_use"
 			case evMessageStop:
 				if s.toolStop {
-					pr.settle()
+					pr.settle(ctx)
 					return s.message(pr, req, soma.StopToolCalls), nil
 				}
 			case evRetry:
 				onDelta(soma.Delta{Kind: soma.DeltaNotice, Text: fmt.Sprintf("Claude Code is retrying (attempt %d of %d, in %s): %s", ev.attempt, ev.maxRetries, ev.delay, ev.errorKind)})
 			case evRateLimit:
-				pr.sawRate = true
-				if ev.overage {
-					pr.overage = true
-				}
+				pr.recordRate(ctx, ev.rate)
 			case evResult:
 				if ev.isError {
 					if pr.resumed && !pr.produced && strings.Contains(strings.ToLower(ev.text), "no conversation found") {

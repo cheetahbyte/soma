@@ -44,6 +44,7 @@ type Multi struct {
 
 	mu      sync.Mutex
 	closed  bool
+	idle    chan struct{} // non-nil once draining begins
 	servers map[string]*Server
 	wg      sync.WaitGroup
 	done    chan struct{}
@@ -69,8 +70,9 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		done:    make(chan struct{}),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
-		browserUser:     o.BrowserUser,
-		browserLoginURL: o.BrowserLoginURL,
+		browserUser:      o.BrowserUser,
+		browserLoginURL:  o.BrowserLoginURL,
+		usageRedirectURL: os.Getenv("SOMA_USAGE_REDIRECT_URL"),
 		userRoot: func(user string) (string, bool, error) {
 			users, err := m.loadUsers()
 			if err != nil {
@@ -92,9 +94,9 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.idle != nil {
 		m.mu.Unlock()
-		writeError(w, http.StatusServiceUnavailable, false, errors.New("soma: server is shutting down"))
+		writeDraining(w)
 		return
 	}
 	m.wg.Add(1)
@@ -144,7 +146,16 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if identity.Client == usageClientID && !identity.allowsUsageRequest(r) {
+		writeError(w, http.StatusForbidden, false, errors.New("soma: token restricted to usage reporting"))
+		return
+	}
+
 	srv, err := m.userServer(matched)
+	if errors.Is(err, errMultiClosed) {
+		writeDraining(w)
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, false, err)
 		return
@@ -179,9 +190,11 @@ func (m *Multi) evictRemoved(current map[string]UserRecord) {
 	}
 	m.mu.Unlock()
 	for _, srv := range removed {
-		go srv.Shutdown(context.Background())
+		m.wg.Go(func() { _ = srv.Shutdown(context.Background()) })
 	}
 }
+
+var errMultiClosed = errors.New("soma: server is shut down")
 
 func (m *Multi) userServer(name string) (*Server, error) {
 	m.mu.Lock()
@@ -217,7 +230,7 @@ func (m *Multi) userServer(name string) (*Server, error) {
 	if m.closed {
 		m.mu.Unlock()
 		_ = srv.Shutdown(context.Background())
-		return nil, errors.New("soma: server is shutting down")
+		return nil, errMultiClosed
 	}
 	if existing := m.servers[name]; existing != nil {
 		m.mu.Unlock()
@@ -227,6 +240,22 @@ func (m *Multi) userServer(name string) (*Server, error) {
 	m.servers[name] = srv
 	m.mu.Unlock()
 	return srv, nil
+}
+
+// BeginDrain rejects new requests and returns a channel closed when all
+// admitted requests finish. They may still create per-user servers until
+// Shutdown, which the caller must invoke even if it stops waiting early.
+func (m *Multi) BeginDrain() <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.idle == nil {
+		m.idle = make(chan struct{})
+		go func() {
+			m.wg.Wait()
+			close(m.idle)
+		}()
+	}
+	return m.idle
 }
 
 // Shutdown stops accepting requests and shuts down all active per-user servers.

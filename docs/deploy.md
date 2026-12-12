@@ -49,6 +49,12 @@ The build copies the whole repository, including `go.work` and `go.work.sum`, be
 5. Do not generate a public domain for the service. Sign-in is a second check; the first is that the server is reachable only from the tailnet and the project's private network.
 6. Deploy. The log shows `soma: listening on [::]:7662`, and with `TS_AUTHKEY` set, `soma: listening on the tailnet as soma, port 80`. The tailnet host name is `soma` unless you change the command. To use another name, set a start command of `soma serve --listen [::]:7662 --hostname NAME`. **Confirm** that the new machine appears in the Tailscale admin console.
 
+## Allow time for restarts
+
+Set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=150` to cover the two-minute drain and up to ten seconds of cleanup. [Railway's default](https://docs.railway.com/reference/variables) gives the process zero seconds between `SIGTERM` and `SIGKILL`. The setting protects the deployment that receives it, not the instance it replaces.
+
+[Railway services with volumes](https://docs.railway.com/volumes/reference) can still have downtime. Update clients before restarting the server. An interrupted stream can't be replayed safely if the provider already accepted the request.
+
 ## Create accounts
 
 A person's account is created the first time they sign in through SSO, for example while connecting axon as described in [Point axon at the server](#point-axon-at-the-server). Its name comes from their Authentik `preferred_username`; Soma shows it on the approval page. Who can sign in is decided by the Soma application's policy bindings in Authentik.

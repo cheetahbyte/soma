@@ -127,6 +127,9 @@ func (c *Client) Stream(ctx context.Context, req soma.Request, onDelta func(soma
 		return soma.Message{}, &soma.ProviderError{Kind: soma.ErrNetwork, Message: err.Error()}
 	}
 	defer resp.Body.Close()
+	if c.tokens != nil {
+		reportCodexLimits(ctx, resp.Header)
+	}
 	if resp.StatusCode != http.StatusOK {
 		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		if rerr != nil && ctx.Err() != nil {
