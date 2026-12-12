@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cheetahbyte/soma"
-	"github.com/cheetahbyte/soma/server"
-	"github.com/cheetahbyte/soma/trace"
+	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/internal/trace"
+	"github.com/cheetahbyte/soma/pkg/soma"
 )
 
 const (

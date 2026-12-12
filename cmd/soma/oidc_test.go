@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cheetahbyte/soma/server"
+	"github.com/cheetahbyte/soma/internal/server"
 )
 
 type oidcFixture struct {

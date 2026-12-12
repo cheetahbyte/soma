@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cheetahbyte/soma"
-	"github.com/cheetahbyte/soma/wire"
+	"github.com/cheetahbyte/soma/pkg/soma"
+	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
 var dashRanges = []int{7, 30, 90}

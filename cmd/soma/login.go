@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cheetahbyte/soma/auth"
-	"github.com/cheetahbyte/soma/config"
-	"github.com/cheetahbyte/soma/provider"
-	"github.com/cheetahbyte/soma/provider/chat"
-	"github.com/cheetahbyte/soma/server"
+	"github.com/cheetahbyte/soma/internal/auth"
+	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/config"
+	"github.com/cheetahbyte/soma/pkg/provider"
+	"github.com/cheetahbyte/soma/pkg/provider/chat"
 )
 
 const (

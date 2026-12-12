@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cheetahbyte/soma"
-	"github.com/cheetahbyte/soma/wire"
+	"github.com/cheetahbyte/soma/pkg/soma"
+	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
 func TestBuildDashboard(t *testing.T) {

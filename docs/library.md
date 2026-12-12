@@ -2,18 +2,20 @@
 
 `github.com/cheetahbyte/soma` is a Go library with no dependencies outside the standard library.
 
-## Packages
+## Update imports
 
-- The root package defines requests, messages, streaming deltas, provider interfaces, and errors.
-- `config` reads provider configuration from `models.json` under a caller-supplied root. It also handles model information and caches.
-- `auth` handles ChatGPT logins, token refresh, and API-key storage in that root's `auth.json`.
-- `provider` holds the registry. Import `provider/openai`, `provider/chat`, or `provider/claudecode` to register their providers.
-- `toolserver` serves tools to the installed `claude` program over loopback HTTP.
-- `wire` defines the versioned JSON protocol.
-- `server` provides an authenticated HTTP handler for streaming replies, provider information, and end-of-run signals. See [Run the Soma server](server.md).
-- Importing `client` registers the remote `soma` provider and its model lister.
-- `trace` provides W3C Trace Context propagation and OTLP export.
-- `somatest` contains scripted model, chat, Claude, and login fakes for local tests.
+The module path stays `github.com/cheetahbyte/soma`. Import the core package as `github.com/cheetahbyte/soma/pkg/soma`. For the other public packages, insert `/pkg` after the module path. For example, change `github.com/cheetahbyte/soma/client` to `github.com/cheetahbyte/soma/pkg/client`.
+
+The `auth`, `server`, `toolserver`, `trace`, and `provider/wire` packages are now internal. External programs can't import them. To run the server, use [the Soma CLI](server.md).
+
+## Public packages
+
+- `pkg/soma` defines requests, messages, streaming deltas, provider interfaces, and errors.
+- `pkg/config` reads `models.json` under a caller-supplied root and handles model information and caches.
+- `pkg/provider` holds the registry. Import `pkg/provider/openai`, `pkg/provider/chat`, or `pkg/provider/claudecode` to register their providers.
+- `pkg/client` registers the remote `soma` provider and its model lister.
+- `pkg/wire` defines the versioned JSON protocol.
+- `pkg/somatest` contains scripted model, chat, Claude, and login fakes for local tests.
 
 Load configuration with `config.Load(root)`, then build a provider with `provider.New(cfg, cfg.Providers[name])`. `Config.SuggestedDefault()` reports the default model suggested by subscription providers without reading or writing application settings.
 

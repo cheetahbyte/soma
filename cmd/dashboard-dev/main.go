@@ -19,9 +19,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cheetahbyte/soma"
-	"github.com/cheetahbyte/soma/server"
-	"github.com/cheetahbyte/soma/wire"
+	"github.com/cheetahbyte/soma/internal/server"
+	"github.com/cheetahbyte/soma/pkg/soma"
+	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
 const viewer = "leo"

@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cheetahbyte/soma"
+	"github.com/cheetahbyte/soma/pkg/soma"
 )
 
 var version = "dev"
