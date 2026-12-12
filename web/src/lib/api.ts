@@ -65,7 +65,7 @@ export type Dashboard = z.infer<typeof dashboardSchema>
 export type Day = z.infer<typeof day>
 
 export const dashboardSearch = z.object({
-  days: z.union([z.literal(7), z.literal(30), z.literal(90)]).catch(30),
+  days: z.union([z.literal(1), z.literal(7), z.literal(30), z.literal(90)]).catch(30),
   view: z.enum(["me"]).optional().catch(undefined),
 })
 

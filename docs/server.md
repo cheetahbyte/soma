@@ -96,12 +96,12 @@ The server appends one line to the account's `usage.jsonl` for each provider cal
 
 ## Dashboard
 
-`GET /dashboard` shows a signed-in person the usage of the whole instance over the last 7, 30, or 90 days. Choose the range with `?days=`, which defaults to 30; `?view=me` limits it to your own usage.
+`GET /dashboard` shows a signed-in person the usage of the whole instance for today (`?days=1`) or the last 7, 30, or 90 days. Choose the range with `?days=`, which defaults to 30; `?view=me` limits it to your own usage.
 
 The dashboard shows:
 
 - Cost, tokens, requests, cache hit rate, and median time to first token, against the period before.
-- Daily cost per person.
+- Cost or tokens per person. Today shows hourly usage since server midnight and compares totals with yesterday at the same time. Longer ranges show daily usage.
 - A table per upstream and model with time-to-first-token percentiles and failed replies.
 
 It reads every account's usage log and notes logs that were trimmed within the period. Days follow the server's time zone. Without a session, it redirects to the sign-in page.

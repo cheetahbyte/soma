@@ -12,7 +12,7 @@ import (
 	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
-var dashRanges = []int{7, 30, 90}
+var dashRanges = []int{1, 7, 30, 90}
 
 // Days returns the requested period if supported, otherwise 30 days.
 func Days(requested int) int {
@@ -24,7 +24,7 @@ func Days(requested int) int {
 
 // Readable on light and dark backgrounds, at even lightness so no person
 // shouts louder than another.
-var palette = []string{"#5b7cf0", "#e3a148", "#3fae8c", "#e06c9f", "#9a7cf0", "#4aaecb", "#8cb04a", "#e2735a"}
+var palette = []string{"#7589ae", "#c2a581", "#64748b", "#b98e99", "#a69ac1", "#7d9eae", "#999f7b", "#bd8e79"}
 
 // Initials shortens an account name such as "laura-thiel" to "LT".
 func Initials(name string) string {
@@ -175,6 +175,15 @@ func Build(now time.Time, days int, logs map[string][]wire.UsageEntry, only stri
 		Notes:  []string{},
 	}
 
+	slots := days
+	prevEnd := start
+	if days == 1 {
+		// Compare only the elapsed part of today with the same time yesterday.
+		dash.Period = now.Format("Mon 2 Jan 2006")
+		end = now.Add(time.Nanosecond)
+		prevEnd = now.AddDate(0, 0, -1).Add(time.Nanosecond)
+		slots = now.Hour() + 1
+	}
 	var cur, prev tally
 	people := map[string]*tally{}
 	daily := map[string][]float64{} // per person, tokens and cost per day
@@ -195,11 +204,14 @@ func Build(now time.Time, days int, logs map[string][]wire.UsageEntry, only stri
 				cur.add(e)
 				if people[name] == nil {
 					people[name] = &tally{}
-					daily[name] = make([]float64, days)
-					dailyCost[name] = make([]float64, days)
+					daily[name] = make([]float64, slots)
+					dailyCost[name] = make([]float64, slots)
 				}
 				people[name].add(e)
-				i := dayIndex(start, t, days)
+				i := t.Hour()
+				if days != 1 {
+					i = dayIndex(start, t, days)
+				}
 				daily[name][i] += float64(e.Usage.Input + e.Usage.Output + e.Usage.CacheRead + e.Usage.CacheWrite)
 				dailyCost[name][i] += e.Usage.Cost
 				k := [2]string{e.Upstream, e.Model}
@@ -207,7 +219,7 @@ func Build(now time.Time, days int, logs map[string][]wire.UsageEntry, only stri
 					models[k] = &tally{}
 				}
 				models[k].add(e)
-			case !t.Before(prevStart) && t.Before(start):
+			case !t.Before(prevStart) && t.Before(prevEnd):
 				prev.add(e)
 			}
 		}
@@ -272,7 +284,7 @@ func Build(now time.Time, days int, logs map[string][]wire.UsageEntry, only stri
 		if dash.Metric == "cost" {
 			perDay, format = dailyCost, money
 		}
-		dash.Chart = dailyChart(start, days, names, perDay, format)
+		dash.Chart = usageChart(start, slots, days == 1, names, perDay, format)
 	}
 
 	keys := make([][2]string, 0, len(models))
@@ -375,12 +387,16 @@ func tiles(cur, prev *tally) []dashTile {
 // signed uses a real minus sign.
 func signed(s string) string { return strings.Replace(s, "-", "−", 1) }
 
-func dailyChart(start time.Time, days int, names []string, perDay map[string][]float64, format func(float64) string) *dashChart {
+func usageChart(start time.Time, slots int, hourly bool, names []string, perDay map[string][]float64, format func(float64) string) *dashChart {
 	c := &dashChart{}
 	most := 0.0
-	for i := range days {
+	for i := range slots {
 		day := start.AddDate(0, 0, i)
 		d := dashDay{Date: day.Format("2006-01-02"), Label: day.Format("Mon 2 Jan"), Values: map[string]float64{}, Shown: map[string]string{}}
+		if hourly {
+			d.Label = fmt.Sprintf("%02d:00", i)
+			d.Date = start.Format("2006-01-02") + "T" + d.Label
+		}
 		total := 0.0
 		for _, n := range names {
 			if v := perDay[n][i]; v > 0 {

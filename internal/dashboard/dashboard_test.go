@@ -98,3 +98,21 @@ func TestFormatting(t *testing.T) {
 		t.Errorf("duration = %q, %q", duration(420), duration(1450))
 	}
 }
+
+func TestTodayUsesServerHoursAndSameCutoffYesterday(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 30, 0, 0, time.FixedZone("server", 7200))
+	entry := func(at time.Time, cost float64) wire.UsageEntry {
+		return wire.UsageEntry{Time: at.UTC(), Usage: soma.Usage{Cost: cost}}
+	}
+	yesterday := now.AddDate(0, 0, -1)
+	d := Build(now, Days(1), map[string][]wire.UsageEntry{"leo": {
+		entry(yesterday, 2), entry(yesterday.Add(time.Minute), 20), entry(now.Add(-10*time.Hour-30*time.Minute), 1), entry(now, 2), entry(now.Add(time.Minute), 40),
+	}}, "leo")
+	if d.Period != "Tue 8 Dec 2026" || d.Tiles[0].Value != "$3.00" || d.Tiles[0].Delta != "+50%" {
+		t.Fatalf("period %s cost %+v", d.Period, d.Tiles[0])
+	}
+	hours := d.Chart.Days
+	if len(hours) != 11 || hours[0].Values["leo"] != 1 || hours[10].Label != "10:00" || hours[10].Values["leo"] != 2 {
+		t.Errorf("hourly usage: %+v", hours)
+	}
+}
