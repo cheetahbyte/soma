@@ -46,10 +46,12 @@ type ProviderConfig struct {
 	MaxContext        []string             `json:"maxContext"`        // codex: models that get the list's max_context_window; unset means DefaultMaxContext
 }
 
-// DefaultMaxContext names the ChatGPT models whose larger context window
-// costs nothing extra on a subscription. OpenAI documents this for
-// GPT-6.1 Sol only; the model list itself says nothing about cost.
-var DefaultMaxContext = []string{"gpt-6.1-sol"}
+// DefaultMaxContext names the models that use the largest context window
+// advertised by ChatGPT unless the provider sets maxContext explicitly.
+var DefaultMaxContext = []string{
+	"gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol",
+	"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra",
+}
 
 // MaxContextModels returns MaxContext, or DefaultMaxContext when it is unset.
 // An empty list in models.json turns the larger window off.

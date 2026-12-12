@@ -29,7 +29,7 @@ Each catalog fetch checks npm's latest stable `@openai/codex` version for the di
 
 - Models that ChatGPT hides from its model picker are left out.
 - The models keep ChatGPT's priority order. `SuggestedDefault` names the first model of the cached list; without a usable cached list, that provider suggests none.
-- `contextWindow` is the model's default context window. The models named in the provider's `maxContext` get the list's larger `max_context_window` instead. `maxContext` defaults to `["gpt-6.1-sol"]`, the only model that OpenAI documents as having no long-context surcharge on a subscription. The list itself says nothing about cost. Add a model when OpenAI documents the same for it, or set `[]` to keep every default window:
+- `contextWindow` uses ChatGPT's larger `max_context_window` when available for models in `maxContext`. The default list includes `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.2-astra`, and `gpt-6.3-astra`. Longer inputs can consume more subscription allowance. Set `maxContext` to `[]` to keep every standard window, or replace the list with specific models:
 
   ```json
   "chatgpt": { "api": "codex", "maxContext": ["gpt-6.1-sol", "gpt-6.2-sol"] }

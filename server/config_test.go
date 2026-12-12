@@ -313,6 +313,15 @@ func TestInfoRefreshKeepsExplicitModels(t *testing.T) {
 
 func TestCodexMaxContext(t *testing.T) {
 	model := testmodel.Start(nil)
+	model.SetModels(`{"models":[
+		{"slug":"gpt-6-sol","context_window":272000,"max_context_window":872000,"visibility":"list"},
+		{"slug":"gpt-6.1-sol","context_window":500000,"max_context_window":872000,"visibility":"list"},
+		{"slug":"gpt-6.2-sol","context_window":500000,"max_context_window":872000,"visibility":"list"},
+		{"slug":"gpt-6-astra","context_window":272000,"max_context_window":872000,"visibility":"list"},
+		{"slug":"gpt-6.2-astra","context_window":272000,"max_context_window":872000,"visibility":"list"},
+		{"slug":"gpt-6.3-astra","context_window":272000,"max_context_window":900000,"visibility":"list"},
+		{"slug":"gpt-6-luna","context_window":272000,"max_context_window":872000,"visibility":"list"}
+	]}`)
 	defer model.Close()
 	root := t.TempDir()
 	u := strconv.Quote(model.URL)
@@ -324,10 +333,14 @@ func TestCodexMaxContext(t *testing.T) {
 	saveLogin(t, root)
 	g := serveRoot(t, root, server.Options{})
 	for upstream, want := range map[string]map[string]int{
-		"default": {"gpt-6.1-sol": 872000, "gpt-6-luna": 272000},
-		"off":     {"gpt-6.1-sol": 500000, "gpt-6-luna": 272000},
-		"luna":    {"gpt-6.1-sol": 500000, "gpt-6-luna": 872000},
-		"pinned":  {"gpt-6.1-sol": 600000, "gpt-6-luna": 272000},
+		"default": {
+			"gpt-6-sol": 872000, "gpt-6.1-sol": 872000, "gpt-6.2-sol": 872000,
+			"gpt-6-astra": 872000, "gpt-6.2-astra": 872000, "gpt-6.3-astra": 900000,
+			"gpt-6-luna": 272000,
+		},
+		"off":    {"gpt-6.1-sol": 500000, "gpt-6-luna": 272000},
+		"luna":   {"gpt-6.1-sol": 500000, "gpt-6-luna": 872000},
+		"pinned": {"gpt-6.1-sol": 600000, "gpt-6-luna": 272000},
 	} {
 		res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream="+upstream, "", strconv.Itoa(wire.Version), token)
 		var out wire.Info
@@ -338,8 +351,10 @@ func TestCodexMaxContext(t *testing.T) {
 		for _, m := range out.Models {
 			got[m.ID] = m.ContextWindow
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: context windows %v, want %v", upstream, got, want)
+		for id, window := range want {
+			if got[id] != window {
+				t.Errorf("%s: %s context window %d, want %d", upstream, id, got[id], window)
+			}
 		}
 	}
 }
