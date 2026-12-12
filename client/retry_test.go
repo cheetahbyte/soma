@@ -38,10 +38,13 @@ func reply(w http.ResponseWriter) {
 }
 
 func TestStreamResumesAfterDraining(t *testing.T) {
-	var draining atomic.Bool
+	var waiting, draining atomic.Bool
 	draining.Store(true)
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/whoami" {
+			if !waiting.Load() {
+				t.Error("drain wait ended before readiness probe")
+			}
 			w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 			w.WriteHeader(http.StatusOK)
 			return
@@ -59,7 +62,11 @@ func TestStreamResumesAfterDraining(t *testing.T) {
 		reply(w)
 	})
 	start := time.Now()
-	msg, err := c.Stream(t.Context(), soma.Request{Model: "test"}, nil)
+	ctx := WithDrainWait(t.Context(), waiting.Store)
+	msg, err := c.Stream(ctx, soma.Request{Model: "test"}, nil)
+	if waiting.Load() {
+		t.Error("drain wait still visible after recovery")
+	}
 	if err != nil || msg.Role != soma.RoleAssistant || time.Since(start) < 250*time.Millisecond {
 		t.Fatalf("reply after %v: %+v, %v", time.Since(start), msg, err)
 	}

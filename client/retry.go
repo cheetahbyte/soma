@@ -15,21 +15,32 @@ import (
 
 const retryWindow = 5 * time.Minute
 
+type drainKey struct{}
+
+// WithDrainWait registers a callback for explicit server shutdowns. Each
+// affected request reports true before waiting and false when the handshake
+// resumes or fails. Concurrent requests can call notify concurrently.
+func WithDrainWait(ctx context.Context, notify func(bool)) context.Context {
+	return context.WithValue(ctx, drainKey{}, notify)
+}
+
 // One budget across the stream handshake, including any missing blobs.
 // Wait on the caller, not the stream's detached abort context.
 type backoff struct {
-	caller context.Context
-	until  time.Time
-	delay  time.Duration
+	caller  context.Context
+	until   time.Time
+	delay   time.Duration
+	waiting bool
 }
 
 func newBackoff(ctx context.Context) *backoff {
-	return &backoff{ctx, time.Now().Add(retryWindow), 250 * time.Millisecond}
+	return &backoff{caller: ctx, until: time.Now().Add(retryWindow), delay: 250 * time.Millisecond}
 }
 
 // open retries only before dispatch or after an explicit Soma rejection.
 // Once handed back, the response (including a broken stream) is final.
 func (c *client) open(ctx context.Context, b *backoff, method, path string, body []byte) (*http.Response, error) {
+	notify, _ := b.caller.Value(drainKey{}).(func(bool))
 	for {
 		if err := b.caller.Err(); err != nil {
 			return nil, err
@@ -70,6 +81,11 @@ func (c *client) open(ctx context.Context, b *backoff, method, path string, body
 		b.delay = min(2*b.delay, 10*time.Second)
 		if wait >= time.Until(b.until) {
 			return nil, err
+		}
+		if draining && notify != nil && !b.waiting {
+			b.waiting = true
+			notify(true)
+			defer func() { b.waiting = false; notify(false) }()
 		}
 		select {
 		case <-b.caller.Done():
