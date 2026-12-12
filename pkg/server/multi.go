@@ -30,13 +30,15 @@ type MultiOptions struct {
 	// session. Without it, nobody can approve clients or open the dashboard.
 	BrowserUser     func(*http.Request) (string, error)
 	BrowserLoginURL string
+	PublicTopModels bool // Publish the instance-wide model ranking without authentication.
 }
 
 // Multi routes authenticated HTTP requests to per-user *Server instances.
 type Multi struct {
-	o      MultiOptions
-	tokens *tokenCache
-	oauth  *oauthHandler
+	o         MultiOptions
+	tokens    *tokenCache
+	oauth     *oauthHandler
+	topModels topModelsCache
 
 	loadMu sync.Mutex
 	stamp  fileStamp

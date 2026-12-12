@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -9,8 +10,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cheetahbyte/soma/internal/dashboard"
@@ -50,6 +53,14 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == DashboardPath+"/top-models" {
+		if !m.o.PublicTopModels {
+			http.NotFound(w, r)
+			return
+		}
+		m.publicTopModels(w)
 		return
 	}
 	app := webApp()
@@ -124,4 +135,58 @@ func (m *Multi) dashboardData(w http.ResponseWriter, r *http.Request, viewer str
 	d.Viewer = dashboard.Viewer{Name: viewer, Avatar: users[viewer].Picture, Initials: dashboard.Initials(viewer)}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(d)
+}
+
+// Share one log scan per minute across all visitors, regardless of query string.
+type topModelsCache struct {
+	mu     sync.Mutex
+	until  time.Time
+	models []string
+	err    error
+}
+
+func (m *Multi) publicTopModels(w http.ResponseWriter) {
+	c := &m.topModels
+	c.mu.Lock()
+	if now := time.Now(); !now.Before(c.until) {
+		c.models, c.err = m.rankModels(now)
+		c.until = time.Now().Add(time.Minute)
+	}
+	models, err := c.models, c.err
+	c.mu.Unlock()
+	if err != nil {
+		http.Error(w, "Could not rank models", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string][]string{"models": models})
+}
+
+func (m *Multi) rankModels(now time.Time) ([]string, error) {
+	users, err := m.loadUsers()
+	if err != nil {
+		return nil, err
+	}
+	since := now.Add(-72 * time.Hour)
+	counts := map[string]int{}
+	for name := range users {
+		entries, err := readUsageEntries(filepath.Join(UserDir(m.o.Root, name), "usage.jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.Model != "" && !e.Time.Before(since) && !e.Time.After(now) {
+				counts[e.Model]++
+			}
+		}
+	}
+	models := make([]string, 0, len(counts))
+	for model := range counts {
+		models = append(models, model)
+	}
+	slices.SortFunc(models, func(a, b string) int {
+		return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
+	})
+	return models[:min(3, len(models))], nil
 }

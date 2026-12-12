@@ -4,6 +4,16 @@ The usage dashboard at `/dashboard` lives in `web/`, with its source in `web/src
 
 Soma's Go server does the work: it checks the browser session, computes the numbers, and serves them as JSON at `/dashboard/api`. The handler is in `pkg/server/dashboard.go`, and `internal/dashboard/` computes the usage summaries. The app only fetches and draws that JSON, and validates it with Zod in `web/src/lib/api.ts`. Select a person to highlight their usage in the chart. Switch between the Models and People tabs to compare details.
 
+## Publish the top three models
+
+Set `SOMA_PUBLIC_TOP_MODELS=1` and restart Soma to let any website fetch `GET /dashboard/top-models` without credentials. By default, this endpoint returns `404`.
+
+Soma ranks model names by logged request count across all accounts over the previous 72 hours. Ties sort alphabetically. Soma caches the result for one minute and returns up to three names, or an empty array if no requests qualify:
+
+```json
+{"models":["model-b","model-a","model-c"]}
+```
+
 ## Build
 
 The build goes to `web/dist/app`, and Go embeds it in the `soma` binary. From the repository root, build the app before you build Soma:

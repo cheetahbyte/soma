@@ -80,7 +80,10 @@ func serveCommand(args []string) int {
 		}
 	}
 	trace.InitFromEnv(soma.Version)
-	s, err := server.NewMulti(server.MultiOptions{Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: login.loginPath()})
+	s, err := server.NewMulti(server.MultiOptions{
+		Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: login.loginPath(),
+		PublicTopModels: os.Getenv("SOMA_PUBLIC_TOP_MODELS") == "1",
+	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1

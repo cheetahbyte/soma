@@ -42,6 +42,9 @@ func TestDashboardHandler(t *testing.T) {
 		m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", target, nil))
 		return rec
 	}
+	if rec := get(DashboardPath + "/top-models"); rec.Code != http.StatusNotFound {
+		t.Fatalf("public ranking enabled by default: %d", rec.Code)
+	}
 	if rec := get(DashboardPath); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/oauth/oidc/login?return_to=%2Fdashboard" {
 		t.Fatalf("signed out: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -106,5 +109,39 @@ func TestDashboardHandler(t *testing.T) {
 	noSSO.Handler().ServeHTTP(rec, httptest.NewRequest("GET", DashboardPath, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("without OIDC: %d", rec.Code)
+	}
+}
+
+func TestPublicTopModelsRanksRecentRequestsAcrossAccounts(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	for name, models := range map[string][]string{"alice": {"z", "b", "b", "c"}, "bob": {"z", "z", "d", "a", "a", "a", "a"}} {
+		if _, err := AddTestUser(root, name); err != nil {
+			t.Fatal(err)
+		}
+		var log strings.Builder
+		enc := json.NewEncoder(&log)
+		for i, model := range models {
+			at := now.Add(-71 * time.Hour)
+			if model == "a" {
+				at = now.Add(-73 * time.Hour)
+			}
+			if err := enc.Encode(map[string]any{"seq": i + 1, "time": at, "model": model, "sessionId": "private"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(UserDir(root, name), "usage.jsonl"), []byte(log.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := NewMulti(MultiOptions{Root: root, PublicTopModels: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Shutdown(t.Context())
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", DashboardPath+"/top-models?days=90&view=me", nil))
+	if rec.Code != 200 || rec.Header().Get("Access-Control-Allow-Origin") != "*" || strings.TrimSpace(rec.Body.String()) != `{"models":["z","b","c"]}` {
+		t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
 }
