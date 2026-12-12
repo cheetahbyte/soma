@@ -105,6 +105,12 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	defer m.wg.Done()
 
+	// Deployment probes need no credentials and share the drain gate above.
+	if r.URL.Path == "/readyz" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	if strings.HasPrefix(r.URL.Path, "/oauth/") {
 		m.oauth.ServeHTTP(w, r)
 		return

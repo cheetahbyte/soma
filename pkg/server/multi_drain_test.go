@@ -20,6 +20,26 @@ import (
 	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
+func TestReadinessEndsAtDrain(t *testing.T) {
+	m, err := server.NewMulti(server.MultiOptions{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Shutdown(context.Background())
+	probe := func() int {
+		w := httptest.NewRecorder()
+		m.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		return w.Code
+	}
+	if got := probe(); got != http.StatusOK {
+		t.Fatalf("before drain: HTTP %d", got)
+	}
+	m.BeginDrain()
+	if got := probe(); got != http.StatusServiceUnavailable {
+		t.Fatalf("during drain: HTTP %d", got)
+	}
+}
+
 func TestDrainLetsAcceptedStreamFinishWhileRefusingAnotherUser(t *testing.T) {
 	model := testmodel.Start([]testmodel.Step{{Text: "finished"}})
 	defer model.Close()
