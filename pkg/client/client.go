@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -180,6 +181,33 @@ func (c *client) failedBefore(session string) bool {
 	return c.failed[session]
 }
 
+// marshalStream keeps one replayable body for retries and missing-blob uploads.
+func marshalStream(req wire.StreamRequest) ([]byte, error) {
+	// Estimate framing and common escapes. A miss only costs a buffer growth.
+	n := len(req.Request.System) + 1024
+	for _, tool := range req.Request.Tools {
+		n += len(tool.Name) + len(tool.Description) + len(tool.Schema) + 64
+	}
+	for _, msg := range req.Request.Messages {
+		n += 100
+		for _, b := range msg.Blocks {
+			n += len(b.Text) + len(b.Args) + len(b.Opaque) + 48
+			for _, c := range []string{"\n", "\t", "\r", "\"", "\\"} {
+				n += strings.Count(b.Text, c)
+			}
+			n += 5 * (strings.Count(b.Text, "<") + strings.Count(b.Text, ">") + strings.Count(b.Text, "&"))
+		}
+	}
+	var buf bytes.Buffer
+	buf.Grow(min(n, 32<<20))
+	// Hide *bytes.Buffer: Go 1.27's specialized path can double its capacity
+	// even when the body fits. Keep json.Marshal's wire format (no newline).
+	if err := jsonv2.MarshalWrite(struct{ io.Writer }{&buf}, req, json.DefaultOptionsV1()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma.Delta)) (_ soma.Message, err error) {
 	messages := append([]soma.Message(nil), req.Messages...)
 	for i := range messages {
@@ -193,7 +221,7 @@ func (c *client) stream(ctx context.Context, req soma.Request, onDelta func(soma
 	}
 	blobs, names := hashBlobs(req)
 	afterFailure := c.failedBefore(req.SessionID)
-	body, err := json.Marshal(wire.StreamRequest{Upstream: c.upstream, Blobs: blobs, AfterFailedStream: afterFailure, Request: wire.Request{
+	body, err := marshalStream(wire.StreamRequest{Upstream: c.upstream, Blobs: blobs, AfterFailedStream: afterFailure, Request: wire.Request{
 		Model: req.Model, System: req.System, Messages: messages, Tools: tools,
 		Thinking: req.Thinking, SessionID: req.SessionID, Epoch: req.Epoch,
 	}})
