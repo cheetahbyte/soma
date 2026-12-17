@@ -77,16 +77,18 @@ func fetchModels(ctx context.Context, cfg *config.Config, p config.ProviderConfi
 }
 
 func (c *client) fetchAndCacheInfo(ctx context.Context) (wire.Info, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	info, err := c.fetchInfo(ctx)
-	cat := config.Catalog{Fetched: time.Now(), Models: info.Models, HoldsConversation: info.HoldsConversation}
+	info, err := c.fetchInfo(fetchCtx)
 	if err != nil {
 		err = httpwire.Redact(err, c.token)
-		cat = config.Catalog{Fetched: cat.Fetched, Error: err.Error()}
+		if ctx.Err() == nil {
+			_ = config.SaveCatalog(c.cfg.Root, c.entry.Name, config.Catalog{Fetched: time.Now(), Error: err.Error()})
+		}
+		return info, err
 	}
-	_ = config.SaveCatalog(c.cfg.Root, c.entry.Name, cat)
-	return info, err
+	_ = config.SaveCatalog(c.cfg.Root, c.entry.Name, config.Catalog{Fetched: time.Now(), Models: info.Models, HoldsConversation: info.HoldsConversation})
+	return info, nil
 }
 
 func (c *client) fetchInfo(ctx context.Context) (wire.Info, error) {

@@ -51,10 +51,11 @@ type Server struct {
 	artifacts *artifactStore
 	usage     *usageLog
 
-	catalogMu sync.Mutex // serializes model catalog reads and refreshes
-	loadMu    sync.Mutex
-	cfg       *config.Config
-	stamp     stamp
+	catalogMu    sync.Mutex             // guards catalogLocks
+	catalogLocks map[string]*sync.Mutex // per-upstream model catalog locks
+	loadMu       sync.Mutex
+	cfg          *config.Config
+	stamp        stamp
 
 	mu              sync.Mutex
 	closed          bool
@@ -142,7 +143,8 @@ func New(o Options) (*Server, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{o: o, cfg: cfg, stamp: st, mux: http.NewServeMux(), ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		blobs: newBlobStore(o.Root, o.BlobCacheBytes), artifacts: newArtifactStore(o.Root, o.ArtifactCacheBytes), usage: newUsageLog(o.Root, o.UsageLogBytes),
-		providers: map[string]soma.Provider{}, runs: map[runKey]*run{},
+		catalogLocks: map[string]*sync.Mutex{},
+		providers:    map[string]soma.Provider{}, runs: map[runKey]*run{},
 		pending: map[runKey]bool{}, streams: map[string]*live{}}
 	s.mux.HandleFunc("POST /v1/stream", s.stream)
 	s.mux.HandleFunc("POST /v1/abort", s.abort)
@@ -264,6 +266,17 @@ func decode[T wire.StreamRequest | wire.EndRun | wire.Abort](r *http.Request, v 
 	return nil
 }
 
+func (s *Server) catalogLock(name string) *sync.Mutex {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	mu := s.catalogLocks[name]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.catalogLocks[name] = mu
+	}
+	return mu
+}
+
 func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("upstream")
 	p, cfg, pc, status, err := s.upstream(name)
@@ -273,19 +286,27 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	}
 	models := pc.Models
 	if pc.NeedsCatalog() {
-		s.catalogMu.Lock()
-		defer s.catalogMu.Unlock()
+		mu := s.catalogLock(name)
+		mu.Lock()
+		defer mu.Unlock()
 		cat, ok := config.LoadCatalog(cfg.Root, name)
 		if r.Method == http.MethodPost || !ok || cat.Stale(time.Now()) {
-			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			if r.Context().Err() != nil {
+				return
+			}
+			// Detach from the caller's request context so a client disconnecting
+			// early cannot abort a shared refresh or poison the catalog cache.
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 			models, err = provider.FetchModels(ctx, cfg, pc)
 			cancel()
-			cat = config.Catalog{Fetched: time.Now(), Models: models}
-			if err != nil {
-				cat.Error = err.Error()
-			}
-			if serr := config.SaveCatalog(cfg.Root, name, cat); err == nil {
-				err = serr
+			if err == nil || s.ctx.Err() == nil {
+				cat = config.Catalog{Fetched: time.Now(), Models: models}
+				if err != nil {
+					cat.Error = err.Error()
+				}
+				if serr := config.SaveCatalog(cfg.Root, name, cat); err == nil {
+					err = serr
+				}
 			}
 		} else {
 			models = cat.Models

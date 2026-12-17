@@ -512,3 +512,114 @@ func TestReloadKeepsAbandonMark(t *testing.T) {
 		t.Fatalf("a reload must not let the retry of an abandoned run resume it; starts = %+v", starts)
 	}
 }
+
+func TestInfoCanceledClientDoesNotPoisonCatalog(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"models":[{"slug":"gpt-6.3-astra","visibility":"list","context_window":272000}]}`)
+	}))
+	defer upstream.Close()
+
+	root := t.TempDir()
+	writeModels(t, root, `{"providers":{"chatgpt":{"api":"codex","baseUrl":`+strconv.Quote(upstream.URL)+`}}}`)
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.srv.URL+"/v1/info?upstream=chatgpt", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	done := make(chan error, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req)
+		if res != nil {
+			res.Body.Close()
+		}
+		done <- err
+	}()
+
+	<-started
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("first request succeeded after cancel; want client cancel error")
+	}
+	close(release)
+
+	res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream=chatgpt", "", strconv.Itoa(wire.Version), token)
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(res.Body)
+		t.Fatalf("second GET /v1/info status %d (%s); canceled client poisoned catalog cache", res.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var info wire.Info
+	if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Models) != 1 || info.Models[0].ID != "gpt-6.3-astra" {
+		t.Fatalf("models = %+v, want gpt-6.3-astra", info.Models)
+	}
+}
+
+func TestInfoFetchesDifferentUpstreamsConcurrently(t *testing.T) {
+	arrived := make(chan struct{}, 2)
+	both := make(chan struct{})
+	var once sync.Once
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-both:
+		case <-time.After(2 * time.Second):
+			http.Error(w, "timed out waiting for concurrent upstream fetch", http.StatusGatewayTimeout)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"models":[{"slug":"gpt-6.3-astra","visibility":"list","context_window":272000}]}`)
+	}))
+	defer upstream.Close()
+	go func() {
+		<-arrived
+		<-arrived
+		once.Do(func() { close(both) })
+	}()
+
+	root := t.TempDir()
+	u := strconv.Quote(upstream.URL)
+	writeModels(t, root, `{"providers":{"chatgpt":{"api":"codex","baseUrl":`+u+`},"melious":{"api":"codex","baseUrl":`+u+`}}}`)
+	saveLogin(t, root)
+	g := serveRoot(t, root, server.Options{})
+
+	var wg sync.WaitGroup
+	errs := make(chan string, 2)
+	for _, name := range []string{"chatgpt", "melious"} {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			res := rawRequest(t, g, http.MethodGet, "/v1/info?upstream="+name, "", strconv.Itoa(wire.Version), token)
+			defer res.Body.Close()
+			if res.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(res.Body)
+				errs <- name + ": status " + strconv.Itoa(res.StatusCode) + " " + strings.TrimSpace(string(body))
+			}
+		}(name)
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Error(msg)
+	}
+}
