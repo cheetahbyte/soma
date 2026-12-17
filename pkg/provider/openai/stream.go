@@ -11,8 +11,14 @@ import (
 
 type slot struct {
 	block    soma.Block
+	text     strings.Builder
 	args     strings.Builder
 	finished bool
+}
+
+func (sl *slot) appendText(delta string) {
+	sl.text.WriteString(delta)
+	sl.block.Text = sl.text.String()
 }
 
 type streamState struct {
@@ -105,17 +111,17 @@ func (s *streamState) handle(data []byte) bool {
 		}
 	case "response.output_text.delta", "response.refusal.delta":
 		if sl := s.slotOf(ev.OutputIndex, soma.BlockText); sl != nil {
-			sl.block.Text += ev.Delta
+			sl.appendText(ev.Delta)
 			s.onDelta(soma.Delta{Kind: soma.DeltaText, Text: ev.Delta})
 		}
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		if sl := s.slotOf(ev.OutputIndex, soma.BlockThinking); sl != nil {
-			sl.block.Text += ev.Delta
+			sl.appendText(ev.Delta)
 			s.onDelta(soma.Delta{Kind: soma.DeltaThinking, Text: ev.Delta})
 		}
 	case "response.reasoning_summary_part.done":
 		if sl := s.slotOf(ev.OutputIndex, soma.BlockThinking); sl != nil {
-			sl.block.Text += "\n\n"
+			sl.appendText("\n\n")
 			s.onDelta(soma.Delta{Kind: soma.DeltaThinking, Text: "\n\n"})
 		}
 	case "response.function_call_arguments.delta":
@@ -229,6 +235,7 @@ func (s *streamState) finish(index int, item outputItem, raw json.RawMessage) {
 		}
 		sl.block.Opaque, _ = json.Marshal(wire.ItemRef{ID: item.ID})
 	}
+	sl.text.Reset()
 	sl.finished = true
 }
 
