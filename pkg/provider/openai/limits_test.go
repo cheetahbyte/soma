@@ -51,3 +51,23 @@ func TestCodexIgnoresInvalidPercentWithoutLosingZeroUsage(t *testing.T) {
 		t.Fatalf("reported %+v, want %+v", got, want)
 	}
 }
+
+func TestCodexRefreshLimitsReadsUsageWithoutInference(t *testing.T) {
+	for _, suffix := range []string{"", "/", "/codex", "/codex/responses"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/backend-api/wham/usage" || r.Header.Get("Authorization") != "Bearer secret-token" || r.Header.Get("chatgpt-account-id") != "secret-account" {
+				http.Error(w, "unexpected request", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, `{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":604800,"reset_after_seconds":60,"reset_at":1900000000},"secondary_window":null}}`)
+		}))
+		var got []soma.LimitWindow
+		ctx := soma.WithLimitReporter(t.Context(), func(w ...soma.LimitWindow) { got = append(got, w...) })
+		err := NewCodex("test", srv.URL+"/backend-api"+suffix, versionTestTokens{}, nil, nil).RefreshLimits(ctx)
+		srv.Close()
+		want := []soma.LimitWindow{{Name: "primary", WindowMinutes: 10080, ResetsAt: 1900000000}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("base %q: reported %+v, %v; want %+v", suffix, got, err, want)
+		}
+	}
+}

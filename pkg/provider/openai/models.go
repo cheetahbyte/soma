@@ -47,23 +47,8 @@ var codexLevels = []string{"low", "medium", "high", "xhigh"}
 // codexModels reads the ChatGPT model list, leaving out the models it does
 // not list, in the order of their priority. The models in maxContext get
 // their largest context window instead of the default one.
-func (c *Client) codexModels(ctx context.Context, maxContext []string) (_ []config.ModelInfo, err error) {
-	var cred codexCredential
-	var rejected []string
-	defer func() { err = wire.Redact(err, append(rejected, cred.access)...) }()
-	if cred, err = c.token(ctx, ""); err != nil {
-		return nil, err
-	}
-	version := codexVersions.resolve(ctx)
-	resp, err := c.getModels(ctx, cred, version)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
-		resp.Body.Close()
-		rejected = append(rejected, cred.access)
-		if cred, err = c.token(ctx, cred.access); err != nil {
-			return nil, err
-		}
-		resp, err = c.getModels(ctx, cred, version)
-	}
+func (c *Client) codexModels(ctx context.Context, maxContext []string) ([]config.ModelInfo, error) {
+	resp, err := c.codexGet(ctx, func() string { return codexModelsURL(c.baseURL, codexVersions.resolve(ctx)) })
 	if err != nil {
 		return nil, err
 	}
@@ -128,8 +113,30 @@ func (m codexModel) info() config.ModelInfo {
 	return info
 }
 
-func (c *Client) getModels(ctx context.Context, cred codexCredential, version string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, codexModelsURL(c.baseURL, version), nil)
+// codexGet sends an authenticated GET, retrying once with a refreshed token
+// after a 401. url is called only once a token is available.
+func (c *Client) codexGet(ctx context.Context, url func() string) (_ *http.Response, err error) {
+	var cred codexCredential
+	var rejected []string
+	defer func() { err = wire.Redact(err, append(rejected, cred.access)...) }()
+	if cred, err = c.token(ctx, ""); err != nil {
+		return nil, err
+	}
+	target := url()
+	resp, err := c.getOnce(ctx, target, cred)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		rejected = append(rejected, cred.access)
+		if cred, err = c.token(ctx, cred.access); err != nil {
+			return nil, err
+		}
+		resp, err = c.getOnce(ctx, target, cred)
+	}
+	return resp, err
+}
+
+func (c *Client) getOnce(ctx context.Context, url string, cred codexCredential) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}

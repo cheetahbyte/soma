@@ -61,7 +61,8 @@ type Server struct {
 	closed          bool
 	providers       map[string]soma.Provider
 	limits          limitCache
-	nextClaudeCheck time.Time
+	nextClaudeCheck time.Time // guarded by loadMu
+	nextCodexCheck  time.Time // guarded by loadMu
 	runs            map[runKey]*run
 	pending         map[runKey]bool
 	streams         map[string]*live
@@ -210,6 +211,7 @@ func (s *Server) config() (*config.Config, error) {
 			return nil, err
 		}
 		s.cfg, s.stamp = cfg, st
+		s.nextClaudeCheck, s.nextCodexCheck = time.Time{}, time.Time{}
 		s.mu.Lock()
 		s.providers = map[string]soma.Provider{}
 		s.limits = nil

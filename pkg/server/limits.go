@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -13,7 +14,10 @@ import (
 	"github.com/cheetahbyte/soma/pkg/soma"
 )
 
-const limitTTL = 15 * time.Minute
+const (
+	limitTTL           = 15 * time.Minute
+	limitCheckInterval = 5 * time.Minute
+)
 
 var limitName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
@@ -87,7 +91,7 @@ func (s *Server) refreshClaudeLimits(ctx context.Context) {
 		s.loadMu.Unlock()
 		return
 	}
-	s.nextClaudeCheck = time.Now().Add(5 * time.Minute)
+	s.nextClaudeCheck = time.Now().Add(limitCheckInterval)
 	s.loadMu.Unlock()
 	windows := claudecode.SubscriptionLimits(ctx, s.o.ClaudeConfigDir)
 	if len(windows) == 0 {
@@ -106,7 +110,42 @@ func (s *Server) refreshClaudeLimits(ctx context.Context) {
 	s.limits.record("claude-code", time.Now().Unix(), windows...)
 }
 
+// Response headers only cover accounts in use. Ask ChatGPT directly at most
+// once per account every five minutes, outside the inference locks.
+func (s *Server) refreshCodexLimits(ctx context.Context) {
+	// A token refresh rewrites auth.json, which drops the provider and its
+	// readings; the second pass asks again with the reloaded login.
+	for range 2 {
+		p, _, pc, _, err := s.upstream("chatgpt")
+		if err != nil || pc.API != "codex" {
+			return
+		}
+		r, ok := p.(interface{ RefreshLimits(context.Context) error })
+		if !ok {
+			return
+		}
+		s.loadMu.Lock()
+		if time.Now().Before(s.nextCodexCheck) {
+			s.loadMu.Unlock()
+			return
+		}
+		s.nextCodexCheck = time.Now().Add(limitCheckInterval)
+		stamp := s.stamp
+		s.loadMu.Unlock()
+		rctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err = r.RefreshLimits(s.withLimits(rctx, "chatgpt", pc.API, p))
+		cancel()
+		if err != nil {
+			log.Printf("soma: reading ChatGPT limits: %v", err)
+		}
+		if readStamp(s.o.Root, s.o.BaseModelsRoot) == stamp {
+			return
+		}
+	}
+}
+
 func (s *Server) getLimits(w http.ResponseWriter, r *http.Request) {
+	s.refreshCodexLimits(r.Context())
 	s.refreshClaudeLimits(r.Context())
 	s.loadMu.Lock()
 	current := readStamp(s.o.Root, s.o.BaseModelsRoot) == s.stamp
