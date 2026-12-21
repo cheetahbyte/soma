@@ -30,6 +30,8 @@ func subscriptionModels(api string) []ModelInfo {
 		return []ModelInfo{
 			{ID: "claude-sonnet-5-5", ContextWindow: 1000000, Input: []string{"text", "image"}},
 			{ID: "claude-opus-5-5", ContextWindow: 1000000, Input: []string{"text", "image"}},
+			{ID: "claude-sonnet-5-6", ContextWindow: 1000000, Input: []string{"text", "image"}},
+			{ID: "claude-opus-5-6", ContextWindow: 1000000, Input: []string{"text", "image"}},
 			{ID: "claude-fable-5-2", ContextWindow: 1000000, Input: []string{"text", "image"}},
 			{ID: "claude-haiku-5-5", ContextWindow: 1000000, Input: []string{"text", "image"}},
 		}
