@@ -7,6 +7,7 @@ import "./index.css"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { dashboardSearch } from "@/lib/api"
 import { DashboardPage } from "@/dashboard/page"
+import { SettingsPage } from "@/settings/page"
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
@@ -20,8 +21,14 @@ const dashboardRoute = createRoute({
   component: DashboardPage,
 })
 
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings",
+  component: SettingsPage,
+})
+
 export const router = createRouter({
-  routeTree: rootRoute.addChildren([dashboardRoute]),
+  routeTree: rootRoute.addChildren([dashboardRoute, settingsRoute]),
   basepath: "/dashboard",
 })
 

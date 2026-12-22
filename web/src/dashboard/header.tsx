@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { RefreshCw } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -59,13 +59,17 @@ export function Header({
             Just me
           </Button>
         </div>
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Avatar title={d.viewer.name} className="size-8">
+        <Link
+          to="/settings"
+          aria-label={`Account settings for ${d.viewer.name}`}
+          title={`${d.viewer.name}: account settings`}
+          className="rounded-full text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <Avatar className="size-8">
             {d.viewer.avatar && <AvatarImage src={d.viewer.avatar} alt="" referrerPolicy="no-referrer" />}
             <AvatarFallback className="bg-muted text-xs text-muted-foreground">{d.viewer.initials}</AvatarFallback>
           </Avatar>
-          <span className="sr-only">{d.viewer.name}</span>
-        </div>
+        </Link>
       </div>
     </header>
   )

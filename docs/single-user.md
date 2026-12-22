@@ -38,7 +38,7 @@ A login after the server started is used by the next request. You don't need to 
 2. On the approval page, select **Sign in**.
 3. Enter the token, then approve the client.
 
-axon gets its own client token, which you can list with `soma user tokens owner` and revoke with `soma user revoke owner TOKEN_ID`. The server token itself isn't an API key. A program that can't open a browser can get a client token from `POST /v1/tokens`, authenticated with one of your client tokens.
+axon gets its own client token, which you can see and revoke at [`/dashboard/settings`](server.md#account-settings). On the command line, list tokens with `soma user tokens owner` and revoke one with `soma user revoke owner TOKEN_ID`. The server token itself isn't an API key. A program that can't open a browser can get a client token from `POST /v1/tokens`, authenticated with one of your client tokens.
 
 ## Open the dashboard
 

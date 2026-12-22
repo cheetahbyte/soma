@@ -22,25 +22,65 @@ type deviceView struct {
 	UserCode    string
 	Error       string
 	Approved    bool
+	Request     *deviceRequest // the pending request a signed-in person reviews
 }
 
+// deviceRequest is what the approval page shows about a pending grant.
+type deviceRequest struct {
+	ClientID      string
+	Label         string
+	InferenceOnly bool
+}
+
+func renderDevice(w http.ResponseWriter, status int, v deviceView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// A link opens this page with the code filled in, so it must not be framed.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	w.WriteHeader(status)
+	_ = deviceTmpl.Execute(w, v)
+}
+
+// pendingLocked returns the grant awaiting approval under userCode, or nil.
+func (h *oauthHandler) pendingLocked(userCode string) *deviceGrantEntry {
+	h.pruneLocked(h.now())
+	grant := h.devices[h.userCodes[normalizeUserCode(userCode)]]
+	if grant == nil || grant.Approved {
+		return nil
+	}
+	return grant
+}
+
+// getDevice asks for a code, or shows the request behind the code in the
+// link. It never approves; only the POST from that page does.
 func (h *oauthHandler) getDevice(w http.ResponseWriter, r *http.Request) {
 	user, _, _, err := h.verify(r)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "authentication check failed")
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = deviceTmpl.Execute(w, deviceView{
+	v := deviceView{
 		BrowserUser: user,
 		LoginURL:    h.loginURL(r),
 		UserCode:    strings.TrimSpace(r.URL.Query().Get("user_code")),
-	})
+	}
+	status := http.StatusOK
+	if user != "" && v.UserCode != "" {
+		h.mu.Lock()
+		if grant := h.pendingLocked(v.UserCode); grant != nil {
+			v.UserCode = formatUserCode(grant.UserCode)
+			v.Request = &deviceRequest{ClientID: grant.ClientID, Label: grant.Label, InferenceOnly: grant.Scope == scopeInference}
+		} else {
+			status, v.Error = http.StatusBadRequest, "Invalid or expired device code."
+		}
+		h.mu.Unlock()
+	}
+	renderDevice(w, status, v)
 }
 
 type devicePostPayload struct {
 	ClientID string `json:"client_id"`
 	Label    string `json:"label"`
+	Scope    string `json:"scope"`
 	UserCode string `json:"user_code"`
 }
 
@@ -60,6 +100,7 @@ func parseDevicePost(r *http.Request) (devicePostPayload, bool, error) {
 	}
 	p.ClientID = r.FormValue("client_id")
 	p.Label = r.FormValue("label")
+	p.Scope = r.FormValue("scope")
 	p.UserCode = r.FormValue("user_code")
 	return p, false, nil
 }
@@ -75,8 +116,10 @@ func generateUserCode() (formatted string, normalized string, err error) {
 		out[i] = userCodeAlphabet[raw[i]%n]
 	}
 	norm := string(out[:])
-	return norm[:4] + "-" + norm[4:], norm, nil
+	return formatUserCode(norm), norm, nil
 }
+
+func formatUserCode(norm string) string { return norm[:4] + "-" + norm[4:] }
 
 func normalizeUserCode(s string) string {
 	s = strings.ToUpper(strings.TrimSpace(s))
@@ -117,6 +160,12 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope := strings.TrimSpace(p.Scope)
+	if scope != "" && scope != scopeInference {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_scope", "the only device scope is "+scopeInference)
+		return
+	}
+
 	deviceCode, err := GenerateToken()
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to generate device code")
@@ -141,6 +190,7 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 		UserCode:   userCodeNorm,
 		ClientID:   clientID,
 		Label:      label,
+		Scope:      scope,
 		ExpiresAt:  now.Add(deviceCodeTTL),
 	}
 	h.userCodes[userCodeNorm] = deviceCode
@@ -154,11 +204,12 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"device_code":      deviceCode,
-		"user_code":        userCodeFormatted,
-		"verification_uri": verificationURI,
-		"expires_in":       int(deviceCodeTTL / time.Second),
-		"interval":         devicePollInterval,
+		"device_code":               deviceCode,
+		"user_code":                 userCodeFormatted,
+		"verification_uri":          verificationURI,
+		"verification_uri_complete": verificationURI + "?user_code=" + userCodeFormatted,
+		"expires_in":                int(deviceCodeTTL / time.Second),
+		"interval":                  devicePollInterval,
 	})
 }
 
@@ -173,9 +224,7 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 			writeOAuthError(w, http.StatusUnauthorized, "access_denied", "sign in to approve")
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = deviceTmpl.Execute(w, deviceView{
+		renderDevice(w, http.StatusUnauthorized, deviceView{
 			UserCode: p.UserCode,
 			Error:    "Sign in to approve.",
 			LoginURL: h.loginURL(r),
@@ -183,24 +232,15 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 		return
 	}
 
-	norm := normalizeUserCode(p.UserCode)
-	now := h.now()
 	h.mu.Lock()
-	h.pruneLocked(now)
-	deviceCode, exists := h.userCodes[norm]
-	var grant *deviceGrantEntry
-	if exists {
-		grant = h.devices[deviceCode]
-	}
-	if grant == nil || now.After(grant.ExpiresAt) || grant.Approved {
+	grant := h.pendingLocked(p.UserCode)
+	if grant == nil {
 		h.mu.Unlock()
 		if isJSON {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "invalid or expired user code")
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = deviceTmpl.Execute(w, deviceView{
+		renderDevice(w, http.StatusBadRequest, deviceView{
 			UserCode:    p.UserCode,
 			Error:       "Invalid or expired device code.",
 			LoginURL:    h.loginURL(r),
@@ -218,8 +258,5 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 		json.NewEncoder(w).Encode(map[string]any{"status": "approved"})
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = deviceTmpl.Execute(w, deviceView{
-		Approved: true,
-	})
+	renderDevice(w, http.StatusOK, deviceView{Approved: true})
 }

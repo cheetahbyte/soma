@@ -44,6 +44,7 @@ type Options struct {
 type Server struct {
 	o         Options
 	mux       *http.ServeMux
+	browser   *http.ServeMux // the signed-in browser's routes; see account.go
 	ctx       context.Context
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -163,6 +164,8 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("GET /v1/tokens", s.getTokens)
 	s.mux.HandleFunc("DELETE /v1/tokens/{id}", s.deleteToken)
 	s.mux.HandleFunc("GET /v1/whoami", s.whoami)
+	s.mux.HandleFunc("GET /v1/preferences", s.getPreferences)
+	s.browser = s.browserRoutes()
 	return s, nil
 }
 
@@ -170,7 +173,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 	w.Header().Set("Cache-Control", "no-store")
 	protoHeader := r.Header.Get(wire.HeaderProtocol)
-	isMetaEndpoint := r.URL.Path == "/v1/whoami" || r.URL.Path == "/v1/tokens" || strings.HasPrefix(r.URL.Path, "/v1/tokens/")
+	isMetaEndpoint := r.URL.Path == "/v1/whoami" || r.URL.Path == "/v1/preferences" || r.URL.Path == "/v1/tokens" || strings.HasPrefix(r.URL.Path, "/v1/tokens/")
 	if !isMetaEndpoint || protoHeader != "" {
 		v, err := strconv.Atoi(protoHeader)
 		if err != nil || v != wire.Version {
@@ -182,6 +185,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.serve(s.mux, w, r)
+}
+
+// serve runs an admitted request on mux and ends it when the server closes.
+func (s *Server) serve(mux *http.ServeMux, w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -195,7 +203,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
 	defer cancel()
-	s.mux.ServeHTTP(w, r.WithContext(ctx))
+	mux.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // config reloads changed configuration and refreshes opted-in model data when

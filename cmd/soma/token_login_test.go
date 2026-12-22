@@ -56,6 +56,9 @@ func TestTokenLogin(t *testing.T) {
 	if resp, body := do("GET", tokenLoginPath+"?return_to=%2Fdashboard", nil, ""); resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="return_to" value="/dashboard"`) {
 		t.Fatalf("login page: %d %s", resp.StatusCode, body)
 	}
+	if resp, _ := do("GET", tokenLoginPath+"?return_to=%2Fdashboard%2Fsettings", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Errorf("return to settings: %d", resp.StatusCode)
+	}
 	if resp, _ := do("GET", tokenLoginPath+"?return_to=https%3A%2F%2Fevil.example%2F", nil, ""); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("foreign return_to: %d", resp.StatusCode)
 	}

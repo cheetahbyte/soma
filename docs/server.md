@@ -32,7 +32,72 @@ The Go client retries these rejections and connection failures that occur before
 
 An account is created at its owner's first SSO sign-in, or as `owner` in single-user mode. Each account has an isolated root under `<root>/users/NAME`, with its own `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`. It inherits provider definitions from `<root>/models.json`.
 
-Programs authenticate with client tokens. A person gets one by approving the program in a browser, for example during `axon login`. A program without a browser can get one from `POST /v1/tokens`, authenticated with an existing client token.
+Programs authenticate with client tokens. A person gets one by approving the program in a browser, for example during `axon login`. A program without a browser can get one from `POST /v1/tokens`, authenticated with an existing client token that has full access.
+
+Approve each device separately to connect several to one account. Each gets its own token, which you can revoke without affecting the others.
+
+## Device sign-in
+
+A program on any machine can ask for access with the OAuth device flow ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)). Requests can be JSON or form-encoded.
+
+1. The program sends `POST /oauth/device` with `client_id`, and optionally `label`, a name for the device, and `scope`:
+
+   ```json
+   {"client_id": "callosum", "label": "MacBook Pro", "scope": "inference"}
+   ```
+
+   Soma answers:
+
+   ```json
+   {
+     "device_code": "SECRET",
+     "user_code": "BCDF-GHJK",
+     "verification_uri": "https://SOMA_HOST/oauth/device",
+     "verification_uri_complete": "https://SOMA_HOST/oauth/device?user_code=BCDF-GHJK",
+     "expires_in": 600,
+     "interval": 2
+   }
+   ```
+
+2. The program shows the user code and opens `verification_uri_complete`, or shows `verification_uri` for typing the code. It keeps `device_code` to itself.
+3. The person signs in; the code survives the sign-in. The page shows the code, label, program, and access. Opening the link approves nothing: the person must select **Approve**.
+4. The program polls `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`, `client_id`, and `device_code`. Until approval, the answer is `400` with `authorization_pending`. Afterwards it returns `access_token`, `token_type`, `token_id`, `user`, `client`, and, for a restricted token, `scope`.
+
+### Scopes
+
+Without `scope`, the token has full API access, as before scopes existed. The only device scope is `inference`; any other value is refused with `invalid_scope`. An `inference` token can use only:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /v1/upstreams`, `GET` and `POST /v1/info` | Discover models |
+| `POST /v1/stream`, `/v1/abort`, `/v1/endrun`, `PUT /v1/blobs/{sha256}` | Run models |
+| `GET /v1/preferences` | Read the account's [preferences](#account-settings) |
+| `GET /v1/whoami` | Read its own identity |
+| `DELETE /v1/tokens/{its own id}` | Revoke itself |
+
+Everything else under `/v1/` answers `403`, including listing or creating tokens, usage, limits, and artifacts. No client token, of any scope, can approve a device or change preferences; both need a signed-in browser.
+
+### Compatibility
+
+- Clients that ignore `verification_uri_complete` and `scope` need no change, and existing tokens keep their access. The protocol version is still 2.
+- Soma versions without scopes ignore the `scope` request and issue a full-access token. A client that needs a restricted token must check that the token response contains `"scope": "inference"`; if not, it should revoke the token and stop. On such servers, `verification_uri_complete` is also missing.
+- `/oauth/authorize` doesn't support `scope`.
+- Older Soma versions also ignore the scope of stored tokens. Before you downgrade, revoke restricted tokens; otherwise they get full access.
+
+## Account settings
+
+Select your avatar on the dashboard, or open `/dashboard/settings`, to manage your own account:
+
+- **Default model** sets a provider, model, and reasoning effort. Programs read them from `GET /v1/preferences`:
+
+  ```json
+  {"upstream": "chatgpt", "model": "gpt-6.2-sol", "reasoningEffort": "high"}
+  ```
+
+  An empty string means no preference; `upstream` and `model` are set or empty together. `reasoningEffort` is `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`. Preferences are advice to programs: Soma doesn't apply them to requests, and the model can disappear from the provider later.
+- **Connected applications** lists the programs and devices with access, their label, access, and last activity, and revokes them one by one. Activity is recorded at most once a minute per token. A revoked token is refused from the next request; a reply already streaming finishes.
+
+The page uses `/dashboard/api/preferences` (`GET`, `PUT`), `/dashboard/api/tokens` (`GET`, `DELETE` with an ID), `/dashboard/api/upstreams`, and `/dashboard/api/info`. They accept only a browser session, always act on that session's account, and require a matching `Origin` for changes.
 
 ## Claude account rollover
 
@@ -61,7 +126,7 @@ Soma remembers limits in memory. After a restart or a configuration change, it a
 
 ## Embed the handler
 
-Create a handler with `server.NewMulti(server.MultiOptions{Root: root, BrowserUser: lookup, BrowserLoginURL: loginURL})`, then serve its `Handler()` with Go's HTTP server. `BrowserUser` returns the account of a request's browser session; `soma serve` provides it from its OIDC or token sign-in. Create accounts with `server.OIDCUser`, or with `server.SingleUser` for one account. Call `Shutdown(ctx)` when stopping the embedding program. The handler requires a client token and the `Soma-Protocol` version header on every API request.
+Create a handler with `server.NewMulti(server.MultiOptions{Root: root, BrowserUser: lookup, BrowserLoginURL: loginURL})`, then serve its `Handler()` with Go's HTTP server. `BrowserUser` returns the account of a request's browser session; `soma serve` provides it from its OIDC or token sign-in. Create accounts with `server.OIDCUser`, or with `server.SingleUser` for one account. Call `Shutdown(ctx)` when stopping the embedding program. The handler requires a client token on every API request, and the `Soma-Protocol` version header on all but a [few routes](#routes).
 
 ## Connect a remote provider
 
@@ -145,6 +210,10 @@ To refresh immediately, send `POST /v1/info?upstream=NAME` with your client toke
 - `GET /v1/info?upstream=NAME` returns the upstream's model catalog, refreshing it when expired.
 - `POST /v1/info?upstream=NAME` forces live model discovery and returns the refreshed catalog. It requires the same authentication and protocol header as GET.
 - `GET /v1/upstreams` returns `{"upstreams": [...]}`, the sorted names of all configured upstreams on the server, except `soma` entries.
+- `GET /v1/preferences` returns the account's `upstream`, `model`, and `reasoningEffort` [preferences](#account-settings).
+- `GET /v1/whoami` returns `user`, `client`, `token_id`, and, for a restricted token, `scope`.
+- `GET /v1/tokens` lists the account's tokens with `id`, `client`, `created`, and, when present, `label`, `scope`, `expiresAt`, `revokedAt`, and `lastUsed`. `POST /v1/tokens` creates a full-access token, and `DELETE /v1/tokens/ID` revokes one.
+- `/v1/preferences`, `/v1/whoami`, and `/v1/tokens` work without the `Soma-Protocol` header.
 - `GET /v1/usage?after=SEQ` returns `{"id","first","next","entries"}`: the lines with a `seq` above `SEQ`, which defaults to 0, and about 1 MiB at most per response.
   - `next` is the last `seq` returned, or `SEQ` when there is none. A client ahead of the log gets the newest `seq` instead.
   - `first` is the oldest `seq` still kept, so a client can tell that lines were trimmed past its position.

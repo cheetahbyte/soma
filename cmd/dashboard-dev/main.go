@@ -74,10 +74,24 @@ func main() {
 // seed creates the accounts and 180 days of usage, the same every run.
 func seed(root string, now time.Time) error {
 	r := rand.New(rand.NewPCG(1, 2))
+	const upstreams = `{"providers": {
+		"anthropic": {"api": "openai-chat", "baseUrl": "http://127.0.0.1:1", "apiKey": "mock", "models": [{"id": "claude-opus-5-5"}, {"id": "claude-fable-5-2", "thinking": ["low", "high"]}]},
+		"openrouter": {"api": "openai-chat", "baseUrl": "http://127.0.0.1:1", "apiKey": "mock", "models": [{"id": "kimi-k3"}]}
+	}}`
+	if err := os.WriteFile(filepath.Join(root, "models.json"), []byte(upstreams), 0o600); err != nil {
+		return err
+	}
 	for i, p := range people {
 		name, err := server.OIDCUser(root, "https://identity.example", fmt.Sprint("subject-", i), p.name)
 		if err != nil {
 			return err
+		}
+		if name == viewer {
+			for _, app := range [][2]string{{"callosum", "MacBook Pro"}, {"callosum", "home-server"}, {"axon", ""}} {
+				if _, _, err := server.MintToken(server.UserDir(root, name), app[0], app[1], 0); err != nil {
+					return err
+				}
+			}
 		}
 		f, err := os.Create(filepath.Join(server.UserDir(root, name), "usage.jsonl"))
 		if err != nil {

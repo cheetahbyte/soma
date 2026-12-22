@@ -48,6 +48,7 @@ type deviceGrantEntry struct {
 	UserCode   string // normalized (uppercase, no hyphen)
 	ClientID   string
 	Label      string
+	Scope      string // "" grants full access
 	ExpiresAt  time.Time
 	Approved   bool
 	User       string
@@ -95,7 +96,7 @@ func (h *oauthHandler) verify(r *http.Request) (string, string, bool, error) {
 	if user == "" {
 		return "", "", false, nil
 	}
-	if r.Method == http.MethodPost && r.Header.Get("Origin") != requestScheme(r)+"://"+r.Host {
+	if r.Method == http.MethodPost && !sameOrigin(r) {
 		return "", "", false, errors.New("invalid approval origin")
 	}
 	if !ValidUsername(user) {
@@ -183,6 +184,11 @@ func validateLoopbackRedirectURI(raw string) (*url.URL, error) {
 		return nil, errors.New("redirect_uri has invalid port")
 	}
 	return u, nil
+}
+
+// sameOrigin reports whether a browser sent r from a page of this server.
+func sameOrigin(r *http.Request) bool {
+	return r.Header.Get("Origin") == requestScheme(r)+"://"+r.Host
 }
 
 func requestScheme(r *http.Request) string {

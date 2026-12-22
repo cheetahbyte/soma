@@ -96,11 +96,7 @@ func (h *oauthHandler) exchangeAuthCode(w http.ResponseWriter, req tokenExchange
 		return
 	}
 
-	var scope string
-	if entry.ClientID == usageClientID {
-		scope = "usage:read"
-	}
-	ct, plaintext, err := mintToken(entry.UserRoot, entry.ClientID, entry.Label, 0)
+	ct, plaintext, err := mintToken(entry.UserRoot, entry.ClientID, entry.Label, "", 0)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue token")
 		return
@@ -112,7 +108,7 @@ func (h *oauthHandler) exchangeAuthCode(w http.ResponseWriter, req tokenExchange
 		TokenID:     ct.ID,
 		User:        entry.User,
 		Client:      entry.ClientID,
-		Scope:       scope,
+		Scope:       ct.scope(),
 	})
 }
 
@@ -148,12 +144,12 @@ func (h *oauthHandler) exchangeDeviceCode(w http.ResponseWriter, req tokenExchan
 		return
 	}
 	// Approved: consume single-use device grant.
-	user, userRoot, clientID, label := grant.User, grant.UserRoot, grant.ClientID, grant.Label
+	user, userRoot, clientID, label, scope := grant.User, grant.UserRoot, grant.ClientID, grant.Label, grant.Scope
 	delete(h.devices, req.DeviceCode)
 	delete(h.userCodes, grant.UserCode)
 	h.mu.Unlock()
 
-	ct, plaintext, err := MintToken(userRoot, clientID, label, 0)
+	ct, plaintext, err := mintToken(userRoot, clientID, label, scope, 0)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to issue token")
 		return
@@ -165,5 +161,6 @@ func (h *oauthHandler) exchangeDeviceCode(w http.ResponseWriter, req tokenExchan
 		TokenID:     ct.ID,
 		User:        user,
 		Client:      clientID,
+		Scope:       ct.scope(),
 	})
 }

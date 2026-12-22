@@ -79,6 +79,14 @@ type Upstreams struct {
 	Upstreams []string `json:"upstreams"`
 }
 
+// Preferences are an account's defaults for new conversations. Upstream and
+// Model are set together; an empty field means no preference.
+type Preferences struct {
+	Upstream        string `json:"upstream"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoningEffort"` // one of config.ThinkingLevels
+}
+
 type UsageEntry struct {
 	Seq          int64           `json:"seq"`
 	Time         time.Time       `json:"time"`

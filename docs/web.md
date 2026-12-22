@@ -4,6 +4,8 @@ The usage dashboard at `/dashboard` lives in `web/`, with its source in `web/src
 
 Soma's Go server does the work: it checks the browser session, computes the numbers, and serves them as JSON at `/dashboard/api`. The handler is in `pkg/server/dashboard.go`, and `internal/dashboard/` computes the usage summaries. The app only fetches and draws that JSON, and validates it with Zod in `web/src/lib/api.ts`. Select a person to highlight their usage in the chart. Switch between the Models and People tabs to compare details.
 
+The page at `/dashboard/settings`, in `web/src/settings/`, holds the [account settings](server.md#account-settings). It uses the routes in `pkg/server/account.go`.
+
 ## Publish the top three models
 
 Set `SOMA_PUBLIC_TOP_MODELS=1` and restart Soma to let any website fetch `GET /dashboard/top-models` without credentials. By default, this endpoint returns `404`.

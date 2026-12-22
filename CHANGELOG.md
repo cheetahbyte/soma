@@ -4,6 +4,9 @@
 
 - **Breaking:** Public Go packages moved under `pkg/`. Dashboard calculations and tracing moved under `internal/`. See [Update imports](docs/library.md#update-imports).
 
+- Device sign-in returns `verification_uri_complete`, a link with the user code filled in. The approval page shows the code, device label, program, and access before you approve, also for a typed code. Clients that show `verification_uri` and `user_code` keep working.
+- Devices can request `scope=inference` for a token that can only discover and run models, read preferences and its own identity, and revoke itself. Tokens without a scope keep full API access. See [Device sign-in](docs/server.md#device-sign-in), and revoke scoped tokens before you downgrade Soma.
+- `/dashboard/settings` sets an account's default model and reasoning effort, which its programs read from `GET /v1/preferences`. It also lists connected applications with their last activity and revokes them one by one. `GET /v1/tokens` gained `scope` and `lastUsed`, and `GET /v1/whoami` gained `scope`.
 - Claude can roll over to additional accounts when one is out of quota. Sign one in with `soma login --user NAME claude --account LABEL` and list it in the provider's `accounts`. Off by default; see [Claude account rollover](docs/server.md#claude-account-rollover). `GET /v1/limits` labels their windows with `account`.
 - Claude session, weekly, and model limits and exhausted extra usage are now reported as `quota` errors instead of `other`, with `retryAfterMs` when Claude Code gives the reset time.
 - `GET /v1/limits` asks ChatGPT for the current Codex usage at most once every five minutes, so idle accounts report their windows too.

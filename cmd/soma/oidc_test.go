@@ -239,7 +239,12 @@ func TestOIDCFirstSignInCreatesAccount(t *testing.T) {
 		{"other-subject", "leo", "leo-2"},
 	} {
 		f := newOIDCFixture(t)
-		returnTo := "/oauth/device?user_code=ABCD-EFGH"
+		var device map[string]any
+		if err := json.NewDecoder(f.request(t, "POST", "/oauth/device", url.Values{"client_id": {"callosum"}, "label": {"studio"}}).Body).Decode(&device); err != nil {
+			t.Fatal(err)
+		}
+		// The link's code survives the round trip through the identity provider.
+		returnTo := strings.TrimPrefix(device["verification_uri_complete"].(string), f.app.URL)
 		flow, callback := f.start(t, returnTo)
 		f.claims["sub"], f.claims["preferred_username"] = tc.subject, tc.preferred
 		resp := f.request(t, "GET", oidcCallbackPath+"?"+callback.Encode(), nil, flow)
@@ -254,7 +259,7 @@ func TestOIDCFirstSignInCreatesAccount(t *testing.T) {
 			}
 		}
 		page, _ := io.ReadAll(f.request(t, "GET", returnTo, nil, session).Body)
-		if !strings.Contains(string(page), "Approve as "+tc.want) {
+		if !strings.Contains(string(page), "Approve as "+tc.want) || !strings.Contains(string(page), device["user_code"].(string)) || !strings.Contains(string(page), "studio") {
 			t.Fatalf("%s: consent page: %s", tc.want, page)
 		}
 		store, err := server.LoadUsers(f.login.root)

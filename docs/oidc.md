@@ -59,14 +59,14 @@ Disabling someone in Authentik stops new sign-ins, but not the client tokens the
 soma user remove NAME
 ```
 
-To revoke one client instead, find it with `soma user tokens NAME` and run `soma user revoke NAME TOKEN_ID`.
+To revoke one of your own clients, open [`/dashboard/settings`](server.md#account-settings). As the administrator, find it with `soma user tokens NAME` and run `soma user revoke NAME TOKEN_ID`.
 
 ## Sign in
 
 1. Start the existing client login flow, such as `axon login https://SOMA_HOST`.
 2. On the Soma approval page, select **Sign in**.
 3. Sign in through Authentik.
-4. Verify the account shown by Soma, then approve the client or device.
+4. Verify the account shown by Soma. For a device, also check the code and label. Then approve.
 
 Browser sessions last ten minutes and are invalidated when Soma restarts. Authentik logout does not immediately revoke Soma sessions or client tokens.
 

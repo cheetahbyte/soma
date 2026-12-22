@@ -20,6 +20,15 @@ import (
 
 const TokensFileName = "tokens.json"
 
+// Token scopes. A token without one has full API access.
+const (
+	scopeInference = "inference"
+	scopeUsage     = "usage:read"
+)
+
+// lastUsedStep limits how often a token's use is written to tokens.json.
+const lastUsedStep = time.Minute
+
 var errReservedClient = errors.New("soma: usage-export requires browser authorization")
 
 // ErrTokenNotFound is returned when a token ID does not exist in tokens.json.
@@ -30,10 +39,12 @@ type ClientToken struct {
 	ID        string     `json:"id"`
 	Client    string     `json:"client"`
 	Label     string     `json:"label,omitempty"`
+	Scope     string     `json:"scope,omitempty"`
 	TokenHash string     `json:"tokenHash"`
 	Created   time.Time  `json:"created"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	LastUsed  *time.Time `json:"lastUsed,omitempty"` // to the nearest minute or so
 }
 
 // Active reports whether the token is neither revoked nor expired at now.
@@ -47,14 +58,25 @@ func (t ClientToken) Active(now time.Time) bool {
 	return true
 }
 
+// scope is the token's restriction. The reserved reporting client is
+// restricted by its ID, which tokens from before scopes also carry.
+func (t ClientToken) scope() string {
+	if t.Client == usageClientID {
+		return scopeUsage
+	}
+	return t.Scope
+}
+
 // TokenInfo is the public view of a ClientToken (never includes TokenHash or plaintext).
 type TokenInfo struct {
 	ID        string     `json:"id"`
 	Client    string     `json:"client"`
 	Label     string     `json:"label,omitempty"`
+	Scope     string     `json:"scope,omitempty"`
 	Created   time.Time  `json:"created"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+	LastUsed  *time.Time `json:"lastUsed,omitempty"` // to the nearest minute or so
 }
 
 // Info returns the public metadata view of t without its hash.
@@ -63,9 +85,11 @@ func (t ClientToken) Info() TokenInfo {
 		ID:        t.ID,
 		Client:    t.Client,
 		Label:     t.Label,
+		Scope:     t.scope(),
 		Created:   t.Created,
 		ExpiresAt: t.ExpiresAt,
 		RevokedAt: t.RevokedAt,
+		LastUsed:  t.LastUsed,
 	}
 }
 
@@ -111,10 +135,10 @@ func MintToken(userRoot, client, label string, ttl time.Duration) (ClientToken, 
 	if strings.TrimSpace(client) == usageClientID {
 		return ClientToken{}, "", errReservedClient
 	}
-	return mintToken(userRoot, client, label, ttl)
+	return mintToken(userRoot, client, label, "", ttl)
 }
 
-func mintToken(userRoot, client, label string, ttl time.Duration) (ClientToken, string, error) {
+func mintToken(userRoot, client, label, scope string, ttl time.Duration) (ClientToken, string, error) {
 	client = strings.TrimSpace(client)
 	label = strings.TrimSpace(label)
 	if client == "" {
@@ -142,6 +166,7 @@ func mintToken(userRoot, client, label string, ttl time.Duration) (ClientToken, 
 		ID:        id,
 		Client:    client,
 		Label:     label,
+		Scope:     scope,
 		TokenHash: HashToken(plaintext),
 		Created:   now.Truncate(time.Second),
 	}
@@ -213,6 +238,37 @@ func RevokeToken(userRoot, id string) error {
 		}
 	}
 	return nil
+}
+
+// touchToken records that token id was used at now, unless a recent use is
+// already recorded.
+func touchToken(userRoot, id string, now time.Time) error {
+	unlock, err := lockTokens(userRoot)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	store, err := LoadTokens(userRoot)
+	if err != nil {
+		return err
+	}
+	for i := range store.Tokens {
+		t := &store.Tokens[i]
+		if t.ID != id {
+			continue
+		}
+		if !t.useIsStale(now) {
+			return nil
+		}
+		used := now.UTC().Truncate(time.Second)
+		t.LastUsed = &used
+		return writeTokensLocked(userRoot, store)
+	}
+	return ErrTokenNotFound
+}
+
+func (t ClientToken) useIsStale(now time.Time) bool {
+	return t.LastUsed == nil || now.Sub(*t.LastUsed) >= lastUsedStep
 }
 
 func lockTokens(userRoot string) (func(), error) {
@@ -314,20 +370,39 @@ type authIdentity struct {
 	User    string
 	Client  string
 	TokenID string
+	Scope   string
 }
 
-// The persisted client ID fixes the restriction even if the callback is removed.
-func (id authIdentity) allowsUsageRequest(r *http.Request) bool {
-	switch r.Method {
-	case http.MethodGet:
-		switch r.URL.Path {
-		case "/v1/usage", "/v1/limits", "/v1/whoami":
-			return true
-		}
-	case http.MethodDelete:
-		return id.TokenID != "" && r.URL.Path == "/v1/tokens/"+id.TokenID
+// checkScope returns an error unless the token's scope allows r. Scopes list
+// what they allow, so a new route or an unknown scope is refused.
+func (id authIdentity) checkScope(r *http.Request) error {
+	if id.Scope == "" {
+		return nil
 	}
-	return false
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/whoami" ||
+		r.Method == http.MethodDelete && id.TokenID != "" && r.URL.Path == "/v1/tokens/"+id.TokenID {
+		return nil
+	}
+	route := r.Method + " " + r.URL.Path
+	switch id.Scope {
+	case scopeUsage:
+		switch route {
+		case "GET /v1/usage", "GET /v1/limits":
+			return nil
+		}
+		return errors.New("soma: token restricted to usage reporting")
+	case scopeInference:
+		switch route {
+		case "GET /v1/upstreams", "GET /v1/info", "POST /v1/info", "GET /v1/preferences",
+			"POST /v1/stream", "POST /v1/abort", "POST /v1/endrun":
+			return nil
+		}
+		if strings.HasPrefix(route, "PUT /v1/blobs/") {
+			return nil
+		}
+		return errors.New("soma: token restricted to inference")
+	}
+	return errors.New("soma: token has an unknown scope")
 }
 
 type authIdentityKey struct{}
@@ -364,6 +439,7 @@ type whoamiResponse struct {
 	User    string `json:"user"`
 	Client  string `json:"client"`
 	TokenID string `json:"token_id"`
+	Scope   string `json:"scope,omitempty"`
 }
 
 func (s *Server) postToken(w http.ResponseWriter, r *http.Request) {
@@ -442,5 +518,6 @@ func (s *Server) whoami(w http.ResponseWriter, r *http.Request) {
 		User:    id.User,
 		Client:  id.Client,
 		TokenID: id.TokenID,
+		Scope:   id.Scope,
 	})
 }

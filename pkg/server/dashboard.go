@@ -21,8 +21,12 @@ import (
 	"github.com/cheetahbyte/soma/web"
 )
 
-// DashboardPath serves the instance usage dashboard to signed-in browsers.
-const DashboardPath = "/dashboard"
+// DashboardPath serves the instance usage dashboard to signed-in browsers,
+// and SettingsPath their own account settings.
+const (
+	DashboardPath = "/dashboard"
+	SettingsPath  = DashboardPath + "/settings"
+)
 
 // readUsageEntries reads a usage log without its lock: the log is only
 // appended to or replaced by rename, so a reader sees whole lines.
@@ -50,6 +54,10 @@ var webApp = web.App
 // dashboard serves the web app's static files to anyone, its page to a
 // signed-in browser, and its data at /dashboard/api.
 func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, accountAPIPath) {
+		m.accountAPI(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -93,7 +101,11 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Not signed in", http.StatusUnauthorized)
 			return
 		}
-		http.Redirect(w, r, m.o.BrowserLoginURL+"?return_to="+url.QueryEscape(DashboardPath), http.StatusFound)
+		returnTo := DashboardPath
+		if r.URL.Path == SettingsPath {
+			returnTo = SettingsPath
+		}
+		http.Redirect(w, r, m.o.BrowserLoginURL+"?return_to="+url.QueryEscape(returnTo), http.StatusFound)
 		return
 	}
 	if api {

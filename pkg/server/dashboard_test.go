@@ -48,6 +48,9 @@ func TestDashboardHandler(t *testing.T) {
 	if rec := get(DashboardPath); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/oauth/oidc/login?return_to=%2Fdashboard" {
 		t.Fatalf("signed out: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	if rec := get(SettingsPath); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/oauth/oidc/login?return_to=%2Fdashboard%2Fsettings" {
+		t.Fatalf("signed-out settings: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
 	if rec := get(DashboardPath + "/api"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("signed-out data: %d", rec.Code)
 	}

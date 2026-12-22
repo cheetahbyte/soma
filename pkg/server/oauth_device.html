@@ -10,6 +10,12 @@
   .err { color: #b91c1c; background: #fee2e2; padding: 10px 12px; border-radius: 6px; margin: 12px 0; font-size: 0.9rem; }
   .ok { color: #166534; background: #dcfce7; padding: 12px; border-radius: 6px; margin: 16px 0; font-size: 0.95rem; }
   a.button { display: block; text-align: center; text-decoration: none; margin-top: 16px; padding: 10px; background: #111; color: #fff; border-radius: 6px; font-size: 1rem; }
+  .code { font: 600 1.75rem/1.2 ui-monospace, monospace; letter-spacing: 0.08em; margin: 16px 0; }
+  dl { background: #f5f5f5; padding: 12px; border-radius: 6px; margin: 16px 0; font-size: 0.9rem; }
+  dt { font-weight: 600; }
+  dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+  dd:last-child { margin-bottom: 0; }
+  p { font-size: 0.9rem; line-height: 1.5; }
   label { display: block; margin-top: 12px; font-size: 0.9rem; font-weight: 500; }
   input[type=text] { width: 100%; box-sizing: border-box; padding: 8px 10px; margin-top: 4px; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; }
   button { margin-top: 16px; width: 100%; padding: 10px; background: #111; color: #fff; border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; }
@@ -21,15 +27,34 @@
   <div class="ok">Device approved. You may close this window and return to your terminal.</div>
   {{else}}
   {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
-  <form method="POST" action="/oauth/device">
-    <label for="user_code">Device Code</label>
-    <input id="user_code" name="user_code" type="text" placeholder="XXXX-XXXX" value="{{.UserCode}}" required autofocus>
-    {{if .BrowserUser}}
-    <button type="submit">Approve as {{.BrowserUser}}</button>
-    {{else if .LoginURL}}
-    <a class="button" href="{{.LoginURL}}">Sign in</a>
+  {{if .Request}}
+  <div class="code">{{.UserCode}}</div>
+  <dl>
+    <dt>Device</dt><dd><bdi>{{or .Request.Label "No name given"}}</bdi></dd>
+    <dt>Program</dt><dd><bdi>{{.Request.ClientID}}</bdi></dd>
+    <dt>Access</dt>
+    {{if .Request.InferenceOnly}}
+    <dd>Inference only: list and run models with your provider accounts, and read your username and default model. It cannot change your account or authorize other devices.</dd>
+    {{else}}
+    <dd>Full API access: run models, read your usage, and create or revoke access for other programs.</dd>
     {{end}}
+  </dl>
+  <p>Approve only if you started this and the device shows the same code.</p>
+  <form method="POST" action="/oauth/device">
+    <input type="hidden" name="user_code" value="{{.UserCode}}">
+    <button type="submit">Approve as {{.BrowserUser}}</button>
   </form>
+  {{else if and .UserCode (not .BrowserUser)}}
+  <div class="code">{{.UserCode}}</div>
+  <p>Sign in to see which device is asking for access.</p>
+  {{if .LoginURL}}<a class="button" href="{{.LoginURL}}">Sign in</a>{{end}}
+  {{else}}
+  <form method="GET" action="/oauth/device">
+    <label for="user_code">Device Code</label>
+    <input id="user_code" name="user_code" type="text" placeholder="XXXX-XXXX" value="{{.UserCode}}" autocomplete="off" required autofocus>
+    <button type="submit">Continue</button>
+  </form>
+  {{end}}
   {{end}}
 </body>
 </html>

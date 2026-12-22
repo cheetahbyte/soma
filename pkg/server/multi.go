@@ -134,7 +134,7 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	want := []byte(HashToken(tok))
 	now := time.Now()
-	matched := ""
+	matched, stale := "", false
 	var identity authIdentity
 	for name := range users {
 		toks, err := m.tokens.load(UserDir(m.o.Root, name))
@@ -147,7 +147,8 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			if subtle.ConstantTimeCompare([]byte(ct.TokenHash), want) == 1 {
 				matched = name
-				identity = authIdentity{User: name, Client: ct.Client, TokenID: ct.ID}
+				stale = ct.useIsStale(now)
+				identity = authIdentity{User: name, Client: ct.Client, TokenID: ct.ID, Scope: ct.scope()}
 			}
 		}
 	}
@@ -156,9 +157,13 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if identity.Client == usageClientID && !identity.allowsUsageRequest(r) {
-		writeError(w, http.StatusForbidden, false, errors.New("soma: token restricted to usage reporting"))
+	if err := identity.checkScope(r); err != nil {
+		writeError(w, http.StatusForbidden, false, err)
 		return
+	}
+	if stale {
+		// Only the connected-applications view reads it; never fail a request for it.
+		_ = touchToken(UserDir(m.o.Root, matched), identity.TokenID, now)
 	}
 
 	srv, err := m.userServer(matched)
