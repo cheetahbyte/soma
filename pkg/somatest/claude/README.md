@@ -55,6 +55,7 @@ dropped.
 Switches (all optional):
 
 - `overage`: every `rate_limit_event` has `isUsingOverage: true`.
+- `limits`: list of `{"dir","after","type","text"}`. A process whose `CLAUDE_CONFIG_DIR` has the base name `dir` refuses model messages after sending `after` of them: a `rejected` `rate_limit_event` of `type` that resets in an hour (left out when `type` is empty), then an error `result` with `text`.
 - `failInit`: no connection to the server; `init` reports it `failed`, no tools, calls dropped.
 - `notLoggedIn`: after the first stdin line, writes an error `result` with the text `Not logged in · Please run /login` and exits 1; no `init`.
 - `exitAfter` N: exits 1 with a stderr line `testclaude: exiting as scripted` after the Nth model message of the process, without a `result`.

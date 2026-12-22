@@ -4,7 +4,9 @@ import "context"
 
 // LimitWindow is a provider's observation of one subscription usage window.
 // Name is a stable window identifier, never an account or user identifier.
+// Account is the configured label of an additional account, "" for the default.
 type LimitWindow struct {
+	Account       string  `json:"account,omitempty"`
 	Name          string  `json:"name"`
 	UsedPercent   float64 `json:"usedPercent"`
 	WindowMinutes int     `json:"windowMinutes"`

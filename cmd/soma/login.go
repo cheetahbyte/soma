@@ -21,11 +21,12 @@ import (
 	"github.com/cheetahbyte/soma/pkg/config"
 	"github.com/cheetahbyte/soma/pkg/provider"
 	"github.com/cheetahbyte/soma/pkg/provider/chat"
+	"github.com/cheetahbyte/soma/pkg/provider/claudecode"
 	"github.com/cheetahbyte/soma/pkg/server"
 )
 
 const (
-	loginUsage   = "usage: soma login --user <name> codex | melious --stdin | claude"
+	loginUsage   = "usage: soma login --user <name> codex | melious --stdin | claude [--account <label>]"
 	meliousCheck = 20 * time.Second
 	codexList    = 20 * time.Second
 	maxKeyBytes  = 4096
@@ -48,7 +49,17 @@ func loginCommand(args []string) int {
 	case len(rest) == 2 && rest[0] == config.MeliousProvider && rest[1] == "--stdin":
 		return meliousLogin(dir)
 	case len(rest) == 1 && rest[0] == "claude":
-		return claudeLogin(dir)
+		return claudeLogin(filepath.Join(dir, "claude-config"))
+	case len(rest) == 3 && rest[0] == "claude" && rest[1] == "--account":
+		if !claudecode.ValidAccountName(rest[2]) {
+			fmt.Fprintf(os.Stderr, "soma: invalid Claude account label %q: use up to 32 lowercase letters, digits, - or _, and not \"default\"\n", rest[2])
+			return 2
+		}
+		code := claudeLogin(claudecode.AccountDir(dir, rest[2]))
+		if code == 0 {
+			fmt.Printf("Soma uses this login only when \"accounts\" of the claude provider in models.json lists %q.\n", rest[2])
+		}
+		return code
 	}
 	fmt.Fprintln(os.Stderr, loginUsage)
 	return 2
@@ -165,7 +176,7 @@ func meliousLogin(dir string) int {
 	return 0
 }
 
-func claudeLogin(dir string) int {
+func claudeLogin(cfgDir string) int {
 	if _, err := exec.LookPath("claude"); err != nil {
 		fmt.Fprintln(os.Stderr, "soma: claude is not on PATH; install Claude Code first")
 		return 1
@@ -174,7 +185,6 @@ func claudeLogin(dir string) int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cfgDir := filepath.Join(dir, "claude-config")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)
 		return 1

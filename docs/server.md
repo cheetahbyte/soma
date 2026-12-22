@@ -19,6 +19,7 @@ go build ./cmd/soma
 - `soma login --user NAME codex` prints the ChatGPT sign-in address and reads back the address the browser was sent to after signing in. It stores the login in the account's root, then reads and caches the ChatGPT model list. A list it can't read is a warning; the login still succeeds.
 - `soma login --user NAME melious --stdin` reads a Melious API key from the first line of standard input, checks it against Melious, and stores it.
 - `soma login --user NAME claude` runs `claude auth login` with `CLAUDE_CONFIG_DIR` set to `<root>/users/NAME/claude-config`.
+- `soma login --user NAME claude --account LABEL` signs in an additional Claude account for [rollover](#claude-account-rollover) and keeps it in `<root>/users/NAME/claude-accounts/LABEL`.
 - `soma version` prints the version.
 
 ## Restarts
@@ -32,6 +33,31 @@ The Go client retries these rejections and connection failures that occur before
 An account is created at its owner's first SSO sign-in, or as `owner` in single-user mode. Each account has an isolated root under `<root>/users/NAME`, with its own `auth.json`, `usage.jsonl`, caches, blobs, artifacts, and `CLAUDE_CONFIG_DIR`. It inherits provider definitions from `<root>/models.json`.
 
 Programs authenticate with client tokens. A person gets one by approving the program in a browser, for example during `axon login`. A program without a browser can get one from `POST /v1/tokens`, authenticated with an existing client token.
+
+## Claude account rollover
+
+Soma can continue on another of your own Claude accounts when the first runs out of quota. It's off by default. Anthropic's terms neither clearly allow nor forbid switching subscriptions at a limit, and forbid sharing an account with other people. Check them before you turn it on; Anthropic can suspend accounts.
+
+1. Sign in the additional account: `soma login --user NAME claude --account second`. Labels use lowercase letters, digits, `-`, and `_`.
+2. List it in `<root>/users/NAME/models.json`:
+
+```json
+{
+  "providers": {
+    "claude": { "api": "claude-code", "accounts": ["second"] }
+  }
+}
+```
+
+The default login comes first, then `accounts` in order. Soma skips a listed account that has never been signed in.
+
+- An account that reports a limit is skipped until its reset, or for 15 minutes when Claude Code gives no reset time. A weekly limit for one model family blocks only that family. Unless `allowExtraUsage` is set, an account that starts billing extra usage counts as out of quota.
+- A conversation stays on its account, even after an earlier account resets. New conversations start on the first account with quota.
+- Claude Code keeps each conversation with its account, so a switch replays the history as text. That input is uncached, images are left out, and long tool results are shortened. A notice in the reply names the new account.
+- Soma doesn't switch once part of a reply was sent. The request fails with a `quota` error, and the next one uses the next account.
+- When every account is out of quota, the `quota` error's `retryAfterMs` gives the earliest known reset.
+
+Soma remembers limits in memory. After a restart or a configuration change, it asks the first account again.
 
 ## Embed the handler
 
@@ -84,7 +110,7 @@ The client requests `client_id=usage-export` through `/oauth/authorize` using th
 
 To watch for new records, send `GET /v1/usage` with `Accept: text/event-stream`. The stream sends `data: usage` on connection and after appends. Notifications can coalesce. On each notification, read JSON pages from your saved cursor until caught up. Reconnect when the stream ends. Soma closes streams after a minute to renew authorization and during shutdown.
 
-`GET /v1/limits` returns observed subscription windows for the default `chatgpt` and `claude` providers. Each includes the percentage used, window duration in minutes, and observation and reset times in Unix seconds. Soma discards expired readings and readings older than 15 minutes. An absent window means unknown, not zero. Reading the endpoint doesn't trigger inference. Soma asks ChatGPT for the current usage at most once every five minutes, so an idle account still reports its windows. Identify a window by `windowMinutes`, not `name`: `primary` is a weekly window on some ChatGPT plans. For the default Claude Code provider with an isolated account directory, Soma also requests structured usage from the CLI at most once every five minutes. It skips transcript analysis.
+`GET /v1/limits` returns observed subscription windows for the default `chatgpt` and `claude` providers. Each includes the percentage used, window duration in minutes, and observation and reset times in Unix seconds. Soma discards expired readings and readings older than 15 minutes. Windows of an [additional Claude account](#claude-account-rollover) carry its label in `account`. An absent window means unknown, not zero. Reading the endpoint doesn't trigger inference. Soma asks ChatGPT for the current usage at most once every five minutes, so an idle account still reports its windows. Identify a window by `windowMinutes`, not `name`: `primary` is a weekly window on some ChatGPT plans. For the default Claude Code provider with an isolated account directory, Soma also requests structured usage from the CLI at most once every five minutes. It skips transcript analysis.
 
 ## Usage log
 

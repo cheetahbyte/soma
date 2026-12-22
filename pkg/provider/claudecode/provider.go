@@ -38,10 +38,14 @@ func init() {
 		if _, err := exec.LookPath(command); err != nil {
 			return nil, fmt.Errorf("provider %q: the program %q is not on PATH; install Claude Code (https://code.claude.com/docs) and run claude auth login", p.Name, command)
 		}
+		accounts, err := Accounts(cfg.Root, cfg.ClaudeConfigDir, p.Accounts)
+		if err != nil {
+			return nil, fmt.Errorf("provider %q: %w", p.Name, err)
+		}
 		pr := New(p.Name, command, p.AllowExtraUsage)
+		pr.accounts = accounts
 		pr.info = provider.ModelInfoFunc(cfg, p)
 		pr.dir = cfg.ClaudeDir
-		pr.configDir = cfg.ClaudeConfigDir
 		return pr, nil
 	})
 }
@@ -52,15 +56,16 @@ type Provider struct {
 	allowExtra bool
 	info       func(id string) config.ModelInfo // nil: no prices, so no estimate before a turn ends
 	dir        string
-	configDir  string
+	accounts   []Account // the default account first, then in rollover order
 
 	mu      sync.Mutex
+	blocks  map[blockKey]block
 	procs   map[string]*proc
 	restart map[string]bool
 }
 
 func New(name, command string, allowExtraUsage bool) *Provider {
-	return &Provider{name: name, command: command, allowExtra: allowExtraUsage, procs: map[string]*proc{}, restart: map[string]bool{}}
+	return &Provider{name: name, command: command, allowExtra: allowExtraUsage, accounts: []Account{{}}, procs: map[string]*proc{}, restart: map[string]bool{}}
 }
 
 func (p *Provider) HoldsConversation() bool { return true }
@@ -121,23 +126,60 @@ func (p *Provider) drop(id string, pr *proc) {
 
 var errResumeRejected = errors.New("claude rejected the conversation id")
 
+// Stream asks one account and moves to the next when it is out of quota,
+// unless part of the reply was already passed on.
 func (p *Provider) Stream(ctx context.Context, req soma.Request, onDelta func(soma.Delta)) (soma.Message, error) {
-	if len(req.Tools) == 0 {
-		return p.oneShot(ctx, req, onDelta)
+	pl := newConversation(req.Messages)
+	if len(req.Tools) > 0 && !p.takeRestart(req.SessionID) {
+		pl = decide(p.name, req)
 	}
+	emitted := false
+	pass := func(d soma.Delta) {
+		emitted = emitted || d.Kind != soma.DeltaNotice
+		onDelta(d)
+	}
+	acct := p.choose(pl, req.Model)
+	if pl.Resume != "" && pl.Base.Account != acct.Name {
+		pl = newConversation(req.Messages)
+		pass(switchNotice(acct))
+	}
+	tried := map[string]bool{}
+	for {
+		tried[acct.Name] = true
+		ask := p.converse
+		if len(req.Tools) == 0 {
+			ask = p.oneShot
+		}
+		reply, err := ask(ctx, req, acct, pl, pass)
+		pe, quota := isQuota(err)
+		if !quota || len(p.accounts) == 1 {
+			return reply, err
+		}
+		next, ok := p.next(req.Model, tried)
+		if !ok || emitted || ctx.Err() != nil {
+			p.earliestReset(pe, req.Model)
+			return reply, err
+		}
+		acct, pl = next, newConversation(req.Messages)
+		pass(switchNotice(acct))
+	}
+}
+
+func switchNotice(a Account) soma.Delta {
+	return soma.Delta{Kind: soma.DeltaNotice, Text: fmt.Sprintf("Continuing on Claude account %q.", a.label())}
+}
+
+func (p *Provider) converse(ctx context.Context, req soma.Request, acct Account, pl plan, onDelta func(soma.Delta)) (soma.Message, error) {
 	pr := p.get(req.SessionID)
 	if pr != nil {
 		pr.drain(ctx)
-		if pr.overage && !p.allowExtra {
+		if pr.overage && !p.allowExtra && pr.account == acct.Name {
+			p.block(pr, "")
 			p.drop(req.SessionID, pr)
-			return soma.Message{}, &soma.ProviderError{Kind: soma.ErrQuota, Message: "Claude Code reports that requests are billed as extra usage beyond the plan; stopped before the next request. Set allowExtraUsage on the provider to continue."}
+			return soma.Message{}, &soma.ProviderError{Kind: soma.ErrQuota, RetryAfter: pr.untilReset(), Message: "Claude Code reports that requests are billed as extra usage beyond the plan; stopped before the next request. Set allowExtraUsage on the provider to continue."}
 		}
 	}
-	pl := decide(p.name, req)
-	if p.takeRestart(req.SessionID) {
-		pl = newConversation(req.Messages)
-	}
-	if pr != nil && !(pr.alive() && pl.Resume != "" && pl.Resume == pr.sessionID && pr.sameSetup(req)) {
+	if pr != nil && !(pr.alive() && pr.account == acct.Name && pl.Resume != "" && pl.Resume == pr.sessionID && pr.sameSetup(req)) {
 		p.drop(req.SessionID, pr)
 		pr = nil
 	}
@@ -152,7 +194,7 @@ func (p *Provider) Stream(ctx context.Context, req soma.Request, onDelta func(so
 				pl.History = lateResults(req.Messages)
 			}
 			var err error
-			if pr, err = spawn(p.command, p.dir, p.configDir, req, pl.Resume, false, p.info); err != nil {
+			if pr, err = spawn(p.command, p.dir, acct, req, pl.Resume, false, p.info); err != nil {
 				return soma.Message{}, &soma.ProviderError{Kind: soma.ErrOther, Message: err.Error()}
 			}
 			if pl.Resume != "" {
@@ -178,37 +220,52 @@ func (p *Provider) Stream(ctx context.Context, req soma.Request, onDelta func(so
 			pr, pl = nil, newConversation(req.Messages)
 			continue
 		}
+		p.noteQuota(pr, err)
 		if err != nil && ctx.Err() == nil {
 			p.drop(req.SessionID, pr)
-			return soma.Message{}, asProviderError(err)
+			return soma.Message{}, asProviderError(err, acct)
 		}
 		return reply, err
 	}
 }
 
-func asProviderError(err error) error {
+// noteQuota also blocks an account that began billing extra usage, so that
+// new sessions avoid it.
+func (p *Provider) noteQuota(pr *proc, err error) {
+	if pe, ok := isQuota(err); ok {
+		p.block(pr, pe.Message)
+	} else if pr.overage && !p.allowExtra {
+		p.block(pr, "")
+	}
+}
+
+func asProviderError(err error, acct Account) error {
 	var pe *soma.ProviderError
 	if errors.As(err, &pe) {
 		if pe.Kind == soma.ErrAuth && !strings.Contains(pe.Message, "claude auth login") {
 			pe.Message += " (run claude auth login)"
+		}
+		if pe.Kind == soma.ErrAuth && acct.Name != "" {
+			pe.Message += fmt.Sprintf(" (Claude account %q)", acct.Name)
 		}
 		return err
 	}
 	return &soma.ProviderError{Kind: soma.ErrOther, Message: err.Error()}
 }
 
-func (p *Provider) oneShot(ctx context.Context, req soma.Request, onDelta func(soma.Delta)) (soma.Message, error) {
-	pr, err := spawn(p.command, p.dir, p.configDir, req, "", true, p.info)
+func (p *Provider) oneShot(ctx context.Context, req soma.Request, acct Account, pl plan, onDelta func(soma.Delta)) (soma.Message, error) {
+	pr, err := spawn(p.command, p.dir, acct, req, "", true, p.info)
 	if err != nil {
 		return soma.Message{}, &soma.ProviderError{Kind: soma.ErrOther, Message: err.Error()}
 	}
 	defer pr.stop()
-	if err := pr.sendPlan(req, newConversation(req.Messages)); err != nil {
-		return soma.Message{}, asProviderError(err)
+	if err := pr.sendPlan(req, pl); err != nil {
+		return soma.Message{}, asProviderError(err, acct)
 	}
 	reply, err := readReply(ctx, pr, req, onDelta)
+	p.noteQuota(pr, err)
 	if err != nil && ctx.Err() == nil {
-		return soma.Message{}, asProviderError(err)
+		return soma.Message{}, asProviderError(err, acct)
 	}
 	return reply, err
 }
@@ -286,6 +343,10 @@ func (pr *proc) handle(ctx context.Context, toolUseID, name string, args json.Ra
 func (pr *proc) recordRate(ctx context.Context, info *rateLimitInfo) {
 	pr.sawRate = true
 	pr.overage = pr.overage || info.IsUsingOverage
+	pr.rejected = info.Status == "rejected" && !info.IsUsingOverage
+	if pr.rejected || info.IsUsingOverage {
+		pr.limitType, pr.limitReset = info.RateLimitType, info.ResetsAt
+	}
 
 	// Utilization is optional. A missing or malformed fraction must not
 	// look like zero usage or prevent overage detection.
@@ -293,7 +354,7 @@ func (pr *proc) recordRate(ctx context.Context, info *rateLimitInfo) {
 	if json.Unmarshal(info.Utilization, &fraction) != nil || fraction == nil || *fraction < 0 || *fraction > 1 {
 		return
 	}
-	w := soma.LimitWindow{UsedPercent: *fraction * 100, ResetsAt: max(0, info.ResetsAt)}
+	w := soma.LimitWindow{Account: pr.account, UsedPercent: *fraction * 100, ResetsAt: max(0, info.ResetsAt)}
 	switch info.RateLimitType {
 	case "five_hour":
 		w.Name, w.WindowMinutes = "primary", 5*60
@@ -305,6 +366,27 @@ func (pr *proc) recordRate(ctx context.Context, info *rateLimitInfo) {
 		return
 	}
 	soma.ReportLimits(ctx, w)
+}
+
+// untilReset is the time until the limit the process ran into resets, or 0.
+func (pr *proc) untilReset() time.Duration {
+	if pr.limitReset <= 0 {
+		return 0
+	}
+	return max(0, time.Until(time.Unix(pr.limitReset, 0)))
+}
+
+// resultError reads the limit status first-hand, because the wording of
+// Claude Code's messages changes between versions.
+func (pr *proc) resultError(text string) *soma.ProviderError {
+	pe := mapError(text)
+	if pe.Kind == soma.ErrOther && pr.rejected {
+		pe.Kind = soma.ErrQuota
+	}
+	if pe.Kind == soma.ErrQuota {
+		pe.RetryAfter = pr.untilReset()
+	}
+	return pe
 }
 
 // drain reads what the process wrote since the last reply ended, for its
@@ -383,7 +465,7 @@ func (s *replyState) message(pr *proc, req soma.Request, reason soma.StopReason)
 		blocks = []soma.Block{{Type: soma.BlockText}}
 	}
 	if !pr.oneShot && pr.sessionID != "" {
-		blocks[0].Opaque, _ = json.Marshal(opaque{ClaudeSession: pr.sessionID, Epoch: req.Epoch, Total: pr.total, Tokens: pr.allTokens})
+		blocks[0].Opaque, _ = json.Marshal(opaque{ClaudeSession: pr.sessionID, Epoch: req.Epoch, Account: pr.account, Total: pr.total, Tokens: pr.allTokens})
 	}
 	u := s.usage
 	if reason != soma.StopEnd && reason != soma.StopLength {
@@ -460,7 +542,7 @@ func readReply(ctx context.Context, pr *proc, req soma.Request, onDelta func(som
 					if text == "" {
 						text = "Claude Code reported an error"
 					}
-					return soma.Message{}, mapError(text)
+					return soma.Message{}, pr.resultError(text)
 				}
 				s.usage.Cost = pr.turnCost(ev, s.usage, s.write1h, req.Model)
 				reason := soma.StopEnd

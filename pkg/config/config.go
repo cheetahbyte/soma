@@ -43,6 +43,7 @@ type ProviderConfig struct {
 	ReplayReasoningAs string               `json:"replayReasoningAs"` // openai-chat: field for replayed reasoning; "" keeps the arrival field
 	Command           string               `json:"command"`           // claude-code: program to run; default "claude"
 	AllowExtraUsage   bool                 `json:"allowExtraUsage"`   // claude-code: continue when the plan reports extra usage
+	Accounts          []string             `json:"accounts"`          // claude-code: additional logins, used in order when the default is out of quota
 	MaxContext        []string             `json:"maxContext"`        // codex: models that get the list's max_context_window; unset means DefaultMaxContext
 }
 

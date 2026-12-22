@@ -20,6 +20,7 @@ const toolResultLimit = 8000
 type opaque struct {
 	ClaudeSession string  `json:"claudeSession"`
 	Epoch         string  `json:"epoch"`
+	Account       string  `json:"account,omitempty"` // whose files hold the conversation
 	Total         float64 `json:"total,omitempty"`
 	Tokens        int     `json:"tokens,omitempty"`
 }

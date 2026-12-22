@@ -45,23 +45,27 @@ type proc struct {
 	server *toolserver.ToolServer
 	box    *mailbox
 
-	oneShot   bool
-	resumed   bool
-	model     string
-	effort    string
-	tools     []string
-	sessionID string
-	cost      float64 // Claude Code's running cost already handed out
-	estimated float64 // estimates handed out since the last result line
-	base      opaque  // the reply a resumed process continues from
-	total     float64 // Claude Code's running cost at the last result line
-	allTokens int     // Claude Code's running token count at the last result line
-	tokens    int     // tokens of this process's own replies
-	settled   bool    // a result line has fixed where pr.cost starts
-	price     func(id string) config.ModelInfo
-	overage   bool
-	produced  bool
-	sawRate   bool
+	oneShot    bool
+	resumed    bool
+	model      string
+	effort     string
+	tools      []string
+	sessionID  string
+	cost       float64 // Claude Code's running cost already handed out
+	estimated  float64 // estimates handed out since the last result line
+	base       opaque  // the reply a resumed process continues from
+	total      float64 // Claude Code's running cost at the last result line
+	allTokens  int     // Claude Code's running token count at the last result line
+	tokens     int     // tokens of this process's own replies
+	settled    bool    // a result line has fixed where pr.cost starts
+	price      func(id string) config.ModelInfo
+	account    string
+	overage    bool
+	rejected   bool // the latest rate limit event refused the request
+	limitType  string
+	limitReset int64 // Unix seconds
+	produced   bool
+	sawRate    bool
 }
 
 type tailWriter struct{ p *proc }
@@ -121,11 +125,12 @@ func toolNames(specs []soma.ToolSpec) []string {
 }
 
 // spawn starts claude for req in dir, or in the current directory when dir
-// is empty. When configDir is non-empty, CLAUDE_CONFIG_DIR is set to it so
-// each user keeps isolated Claude credentials and sessions. Without oneShot
+// is empty. When the account has a Dir, CLAUDE_CONFIG_DIR is set to it so
+// each login keeps isolated Claude credentials and sessions. Without oneShot
 // it also starts the tool server the process is configured with; the secret
 // is passed in the environment only.
-func spawn(command, dir, configDir string, req soma.Request, resume string, oneShot bool, price func(id string) config.ModelInfo) (*proc, error) {
+func spawn(command, dir string, acct Account, req soma.Request, resume string, oneShot bool, price func(id string) config.ModelInfo) (*proc, error) {
+	configDir := acct.Dir
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
@@ -137,6 +142,7 @@ func spawn(command, dir, configDir string, req soma.Request, resume string, oneS
 		}
 	}
 	pr := &proc{
+		account: acct.Name,
 		price:   price,
 		oneShot: oneShot,
 		resumed: resume != "",

@@ -4,6 +4,8 @@
 
 - **Breaking:** Public Go packages moved under `pkg/`. Dashboard calculations and tracing moved under `internal/`. See [Update imports](docs/library.md#update-imports).
 
+- Claude can roll over to additional accounts when one is out of quota. Sign one in with `soma login --user NAME claude --account LABEL` and list it in the provider's `accounts`. Off by default; see [Claude account rollover](docs/server.md#claude-account-rollover). `GET /v1/limits` labels their windows with `account`.
+- Claude session, weekly, and model limits and exhausted extra usage are now reported as `quota` errors instead of `other`, with `retryAfterMs` when Claude Code gives the reset time.
 - `GET /v1/limits` asks ChatGPT for the current Codex usage at most once every five minutes, so idle accounts report their windows too.
 - The dashboard is a web app in `web/src/` (React, TanStack Router and Query, Tailwind CSS, shadcn/ui), embedded in the `soma` binary. It reads its numbers from `GET /dashboard/api`. Build it with Bun before building `soma`; the `Dockerfile` does this. The chart shows each day's breakdown on hover.
 - Single-user mode is back for people hosting Soma for themselves. With only `SOMA_TOKEN` set (16 characters or more) and no OIDC, `soma serve` serves one account, `owner`, and browsers sign in at `/oauth/login` with the token to approve programs and open the dashboard. Programs still get client tokens; the token isn't an API key. Setting both `SOMA_TOKEN` and OIDC, or other accounts in `users.json`, stops the server from starting.

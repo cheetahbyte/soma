@@ -118,6 +118,11 @@ func TestMapError(t *testing.T) {
 		{"Prompt is too long", soma.ErrContextOverflow},
 		{"You've hit your usage limit", soma.ErrQuota},
 		{"rate_limit", soma.ErrQuota},
+		{"You've hit your limit · resets 3pm", soma.ErrQuota},
+		{"You've hit your session limit · resets 3pm", soma.ErrQuota},
+		{"You've hit your Opus limit", soma.ErrQuota},
+		{"You're out of extra usage", soma.ErrQuota},
+		{"You're out of usage credits. Run /usage-credits to keep going", soma.ErrQuota},
 		{"model not found", soma.ErrOther},
 	}
 	for _, c := range cases {

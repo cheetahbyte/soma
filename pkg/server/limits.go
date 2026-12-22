@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cheetahbyte/soma/pkg/provider/claudecode"
@@ -27,7 +28,7 @@ type limitSnapshot struct {
 	ObservedAt int64 `json:"observedAt"`
 }
 
-type limitKey struct{ api, name string }
+type limitKey struct{ api, account, name string }
 type limitCache map[limitKey]limitSnapshot
 
 func (c limitCache) record(api string, now int64, windows ...soma.LimitWindow) {
@@ -35,7 +36,7 @@ func (c limitCache) record(api string, now int64, windows ...soma.LimitWindow) {
 		if !limitName.MatchString(w.Name) || !(0 <= w.UsedPercent && w.UsedPercent <= 100) || w.WindowMinutes <= 0 || w.ResetsAt <= now {
 			continue
 		}
-		key := limitKey{api, w.Name}
+		key := limitKey{api, w.Account, w.Name}
 		if now >= c[key].ObservedAt {
 			c[key] = limitSnapshot{api, w, now}
 		}
@@ -54,6 +55,9 @@ func (c limitCache) snapshot(now int64) []limitSnapshot {
 	slices.SortFunc(out, func(a, b limitSnapshot) int {
 		if a.API != b.API {
 			return strings.Compare(a.API, b.API)
+		}
+		if a.Account != b.Account {
+			return strings.Compare(a.Account, b.Account)
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
@@ -93,7 +97,23 @@ func (s *Server) refreshClaudeLimits(ctx context.Context) {
 	}
 	s.nextClaudeCheck = time.Now().Add(limitCheckInterval)
 	s.loadMu.Unlock()
-	windows := claudecode.SubscriptionLimits(ctx, s.o.ClaudeConfigDir)
+	accounts, err := claudecode.Accounts(s.o.Root, s.o.ClaudeConfigDir, pc.Accounts)
+	if err != nil {
+		return
+	}
+	accounts = claudecode.LoggedIn(accounts)
+	found := make([][]soma.LimitWindow, len(accounts))
+	var wg sync.WaitGroup
+	for i, a := range accounts {
+		wg.Go(func() {
+			found[i] = claudecode.SubscriptionLimits(ctx, a.Dir)
+			for j := range found[i] {
+				found[i][j].Account = a.Name
+			}
+		})
+	}
+	wg.Wait()
+	windows := slices.Concat(found...)
 	if len(windows) == 0 {
 		return
 	}

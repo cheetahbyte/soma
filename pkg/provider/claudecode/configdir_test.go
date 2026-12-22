@@ -25,7 +25,7 @@ func TestSpawnSetsClaudeConfigDir(t *testing.T) {
 	// Ensure any ambient CLAUDE_CONFIG_DIR is overridden, not duplicated.
 	t.Setenv("CLAUDE_CONFIG_DIR", "/should/be/overridden")
 
-	pr, err := spawn(script, workDir, cfgDir, soma.Request{Model: "test-model"}, "", true, nil)
+	pr, err := spawn(script, workDir, Account{Dir: cfgDir}, soma.Request{Model: "test-model"}, "", true, nil)
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}

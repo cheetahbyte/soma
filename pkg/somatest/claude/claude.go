@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +55,16 @@ type script struct {
 	CarryOver     bool        `json:"carryOver"`
 	ProgressToken bool        `json:"progressToken"`
 	APIKeySource  string      `json:"apiKeySource"`
+	Limits        []limit     `json:"limits"`
+}
+
+// limit refuses model messages of the login whose CLAUDE_CONFIG_DIR has the
+// base name Dir, once the process has sent After of them.
+type limit struct {
+	Dir   string `json:"dir"`
+	After int    `json:"after"`
+	Type  string `json:"type"` // "": no rate_limit_event
+	Text  string `json:"text"`
 }
 
 type usage struct {
@@ -130,7 +141,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		names = append(names, strings.SplitN(kv, "=", 2)[0])
 	}
 	sort.Strings(names)
-	s.log(map[string]any{"event": "start", "pid": os.Getpid(), "args": args, "env": names, "cwd": cwd})
+	s.log(map[string]any{"event": "start", "pid": os.Getpid(), "args": args, "env": names, "cwd": cwd, "configDir": os.Getenv("CLAUDE_CONFIG_DIR")})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -277,6 +288,14 @@ func (s *state) turn(first string, lines chan string, done int) (int, bool) {
 		if s.ctx.Err() != nil {
 			break
 		}
+		if l, ok := s.limit(); ok {
+			if l.Type != "" {
+				s.emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "rejected",
+					"resetsAt": time.Now().Add(time.Hour).Unix(), "rateLimitType": l.Type, "isUsingOverage": false}})
+			}
+			s.emit(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": l.Text})
+			return 0, false
+		}
 		if s.mcp == nil {
 			m.Calls = nil
 		}
@@ -325,6 +344,16 @@ func (s *state) turn(first string, lines chan string, done int) (int, bool) {
 	}
 	s.emit(res)
 	return 0, false
+}
+
+func (s *state) limit() (limit, bool) {
+	dir := filepath.Base(os.Getenv("CLAUDE_CONFIG_DIR"))
+	for _, l := range s.sc.Limits {
+		if l.Dir == dir && s.msgCount >= l.After {
+			return l, true
+		}
+	}
+	return limit{}, false
 }
 
 // turnTokens is the token count of the first n turns of the script; every

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http/httptest"
 	"os"
@@ -74,6 +75,36 @@ printf '%s\n' '{"type":"control_response","response":{"request_id":"usage-check"
 	l := got.Limits[0]
 	if l.API != "claude-code" || l.Name != "secondary" || l.UsedPercent != 32.5 || l.WindowMinutes != 10080 || l.ResetsAt != time.Date(2099, 12, 15, 12, 59, 59, 0, time.UTC).Unix() {
 		t.Fatal(l)
+	}
+}
+
+func TestLimitsReadEveryClaudeAccount(t *testing.T) {
+	bin, root := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+case "$CLAUDE_CONFIG_DIR" in */second) used=80;; *) used=20;; esac
+printf '{"type":"control_response","response":{"request_id":"usage-check","subtype":"success","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":%s,"resets_at":"2099-12-15T12:59:59Z"}}}}}\n' "$used"
+`
+	models := `{"providers":{"claude":{"api":"claude-code","accounts":["second","never-logged-in"]}}}`
+	def := filepath.Join(root, "claude-config")
+	for _, d := range []string{def, filepath.Join(root, "claude-accounts", "second")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700), os.WriteFile(filepath.Join(root, "models.json"), []byte(models), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Root: root, ClaudeConfigDir: def})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown(context.Background())
+	body := limitsRequest(t, s, "GET", "/v1/limits", "")
+	var got struct{ Limits []limitSnapshot }
+	if json.Unmarshal([]byte(body), &got) != nil || len(got.Limits) != 2 ||
+		got.Limits[0].Account != "" || got.Limits[0].UsedPercent != 20 || got.Limits[1].Account != "second" || got.Limits[1].UsedPercent != 80 {
+		t.Fatalf("limits = %s", body)
 	}
 }
 

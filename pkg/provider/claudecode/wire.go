@@ -3,6 +3,7 @@ package claudecode
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -281,6 +282,8 @@ var readOnly = map[string]bool{
 	"context_recall": true,
 }
 
+var quotaText = regexp.MustCompile(`rate_limit|rate limit|usage limit|limit reached|hit your (.* )?limit|out of (extra usage|usage credits)`)
+
 func mapError(text string) *soma.ProviderError {
 	l := strings.ToLower(text)
 	kind := soma.ErrOther
@@ -289,7 +292,7 @@ func mapError(text string) *soma.ProviderError {
 		kind = soma.ErrAuth
 	case containsAny(l, "prompt is too long", "context window", "context_length", "context length"):
 		kind = soma.ErrContextOverflow
-	case containsAny(l, "rate_limit", "rate limit", "usage limit", "limit reached"):
+	case quotaText.MatchString(l):
 		kind = soma.ErrQuota
 	}
 	return &soma.ProviderError{Kind: kind, Message: text}
