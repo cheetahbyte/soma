@@ -96,6 +96,7 @@ func serveCommand(args []string) int {
 	s, err := server.NewMulti(server.MultiOptions{
 		Root: dir, BrowserUser: login.browserUser, BrowserLoginURL: login.loginPath(),
 		PublicTopModels: os.Getenv("SOMA_PUBLIC_TOP_MODELS") == "1",
+		PublicOrigin:    os.Getenv("SOMA_PUBLIC_ORIGIN"),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "soma:", err)

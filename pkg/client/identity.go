@@ -35,23 +35,9 @@ func NewTLS(cfg *config.Config, p config.ProviderConfig, identity tls.Certificat
 	if err != nil {
 		return nil, err
 	}
-	if roots != nil {
-		roots = roots.Clone()
-	}
-	// Do not inherit a proxy, custom dialer, or TLS settings from the default
-	// transport. This pool belongs to this provider and this identity alone.
-	c.http.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion:             tls.VersionTLS13,
-			RootCAs:                roots,
-			Certificates:           []tls.Certificate{{Certificate: [][]byte{bytes.Clone(identity.Certificate[0])}, PrivateKey: identity.PrivateKey, SupportedSignatureAlgorithms: slices.Clone(identity.SupportedSignatureAlgorithms)}},
-			SessionTicketsDisabled: true,
-		},
-		ForceAttemptHTTP2:     true,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: c.http.Transport.(*http.Transport).ResponseHeaderTimeout,
-	}
+	t := newTLSTransport(roots, c.http.Transport.(*http.Transport).ResponseHeaderTimeout)
+	t.TLSClientConfig.Certificates = []tls.Certificate{{Certificate: [][]byte{bytes.Clone(identity.Certificate[0])}, PrivateKey: identity.PrivateKey, SupportedSignatureAlgorithms: slices.Clone(identity.SupportedSignatureAlgorithms)}}
+	c.http.Transport = t
 	return &TLSClient{c}, nil
 }
 
@@ -60,4 +46,23 @@ func NewTLS(cfg *config.Config, p config.ProviderConfig, identity tls.Certificat
 func (c *TLSClient) FetchModels(ctx context.Context) ([]config.ModelInfo, error) {
 	info, err := c.fetchAndCacheInfo(ctx)
 	return info.Models, err
+}
+
+// newTLSTransport does not inherit a proxy, custom dialer, or TLS settings
+// from the default transport. The pool belongs to one provider and identity.
+func newTLSTransport(roots *x509.CertPool, responseHeaderTimeout time.Duration) *http.Transport {
+	if roots != nil {
+		roots = roots.Clone()
+	}
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{
+			MinVersion:             tls.VersionTLS13,
+			RootCAs:                roots,
+			SessionTicketsDisabled: true,
+		},
+		ForceAttemptHTTP2:     true,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+	}
 }

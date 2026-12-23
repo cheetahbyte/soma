@@ -26,6 +26,8 @@ import (
 	"github.com/cheetahbyte/soma/pkg/wire"
 )
 
+const defaultBlobCacheBytes = 512 << 20
+
 type Options struct {
 	Root                string
 	BaseModelsRoot      string
@@ -127,7 +129,7 @@ func New(o Options) (*Server, error) {
 		o.Grace = 10 * time.Minute
 	}
 	if o.BlobCacheBytes <= 0 {
-		o.BlobCacheBytes = 512 << 20
+		o.BlobCacheBytes = defaultBlobCacheBytes
 	}
 	if o.UsageLogBytes <= 0 {
 		o.UsageLogBytes = 16 << 20

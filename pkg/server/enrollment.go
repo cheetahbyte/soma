@@ -30,7 +30,11 @@ type registrationIntent struct {
 // registrationPeer takes the identity from a full TLS handshake, never from
 // proxy headers. TLS validates proof of possession; the leaf is a key container,
 // not a CA assertion about the account.
+// A verified request proof (see requestproof.go) supplies the key instead.
 func registrationPeer(r *http.Request, now time.Time) (string, bool) {
+	if key, ok := proofThumbprint(r); ok {
+		return key, len(r.Header.Values("Authorization")) == 0
+	}
 	state := r.TLS
 	if state == nil || !state.HandshakeComplete || state.Version != tls.VersionTLS13 || state.DidResume || len(state.PeerCertificates) != 1 || len(r.Header.Values("Authorization")) != 0 {
 		return "", false

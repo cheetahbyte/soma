@@ -31,6 +31,9 @@ type MultiOptions struct {
 	BrowserUser     func(*http.Request) (string, error)
 	BrowserLoginURL string
 	PublicTopModels bool // Publish the instance-wide model ranking without authentication.
+	// PublicOrigin is the trusted https origin clients sign request proofs
+	// for (SOMA_PUBLIC_ORIGIN). Empty disables request proof.
+	PublicOrigin string
 }
 
 // Multi routes authenticated HTTP requests to per-user *Server instances.
@@ -38,6 +41,7 @@ type Multi struct {
 	o         MultiOptions
 	tokens    *tokenCache
 	oauth     *oauthHandler
+	proof     *proofVerifier
 	topModels topModelsCache
 
 	loadMu sync.Mutex
@@ -59,6 +63,13 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 	if o.Root == "" {
 		return nil, errors.New("soma: root is not set")
 	}
+	if o.PublicOrigin != "" {
+		origin, err := ParsePublicOrigin(o.PublicOrigin)
+		if err != nil {
+			return nil, err
+		}
+		o.PublicOrigin = origin
+	}
 	st := statFile(UsersPath(o.Root))
 	store, err := LoadUsers(o.Root)
 	if err != nil {
@@ -72,6 +83,7 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		users:    store.Users,
 		servers:  map[string]*Server{},
 		done:     make(chan struct{}),
+		proof:    newProofVerifier(o.PublicOrigin, time.Now),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
 		registry:         registrationStore{root: o.Root},
@@ -114,9 +126,15 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Request proof selects its own authentication exclusively; an invalid
+	// proof never falls back to a certificate or bearer token.
+	if hasProofHeaders(r) {
+		m.handleProof(w, r)
+		return
+	}
+
 	// Registration OAuth endpoints validate the TLS peer themselves.
-	switch r.URL.Path {
-	case "/oauth/device/register", "/oauth/device/complete", "/oauth/enroll":
+	if isRegistrationOAuthPath(r.URL.Path) {
 		m.oauth.ServeHTTP(w, r)
 		return
 	}
@@ -182,6 +200,72 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.serveIdentity(w, r, identity)
+}
+
+func (m *Multi) handleProof(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case isRegistrationOAuthPath(r.URL.Path):
+		r, cleanup, err := m.proof.authenticate(r, 1<<16, "", false, nil)
+		defer cleanup()
+		if err != nil {
+			writeProofError(w, err)
+			return
+		}
+		m.oauth.ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/v1/"):
+		r, cleanup, err := m.proof.authenticate(r, m.proofBodyLimit(r), m.o.Root, true, func(key string) error {
+			_, err := m.inferenceRegistration(key, time.Now())
+			return err
+		})
+		defer cleanup()
+		if err != nil {
+			writeProofError(w, err)
+			return
+		}
+		m.handleRegistration(w, r)
+	default:
+		writeError(w, http.StatusForbidden, false, errors.New("soma: registration identity not authorized for this route"))
+	}
+}
+
+func isRegistrationOAuthPath(p string) bool {
+	return p == "/oauth/device/register" || p == "/oauth/device/complete" || p == "/oauth/enroll"
+}
+
+// proofBodyLimit keeps the existing upload limits; other routes verify their
+// body in memory.
+func (m *Multi) proofBodyLimit(r *http.Request) int64 {
+	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/blobs/") {
+		if m.o.BlobCacheBytes > 0 {
+			return m.o.BlobCacheBytes
+		}
+		return defaultBlobCacheBytes
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/artifacts/") {
+		return maxArtifactFileBytes
+	}
+	return proofMemoryBytes
+}
+
+// inferenceRegistration returns the active inference registration of an
+// existing user for a verified key.
+func (m *Multi) inferenceRegistration(key string, now time.Time) (registration, error) {
+	denied := &proofError{http.StatusForbidden, "soma: registration identity not authorized for this route"}
+	rec, err := registrationStore{root: m.o.Root}.active(key, now)
+	if err != nil && !errors.Is(err, errRegistrationNotFound) {
+		return rec, &proofError{http.StatusInternalServerError, "soma: could not read registrations"}
+	}
+	if err != nil || rec.Role != roleInference {
+		return rec, denied
+	}
+	users, err := m.loadUsers()
+	if err != nil {
+		return rec, &proofError{http.StatusInternalServerError, "soma: could not read users"}
+	}
+	if _, ok := users[rec.User]; !ok {
+		return rec, denied
+	}
+	return rec, nil
 }
 
 func (m *Multi) handleRegistration(w http.ResponseWriter, r *http.Request) {

@@ -98,6 +98,20 @@ func TestTLSIdentityLocalProviderLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exerciseLocalLifecycle(t, c, userRoot)
+}
+
+type lifecycleClient interface {
+	soma.Provider
+	FetchModels(context.Context) ([]config.ModelInfo, error)
+	HoldsConversation() bool
+	EndRun(string)
+}
+
+// exerciseLocalLifecycle lists models, streams with a blob upload, aborts a
+// streaming run and ends the session through a remote Soma provider.
+func exerciseLocalLifecycle(t *testing.T, c lifecycleClient, userRoot string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	models, err := c.FetchModels(ctx)
