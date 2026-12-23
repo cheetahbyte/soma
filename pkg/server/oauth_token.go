@@ -120,7 +120,7 @@ func (h *oauthHandler) exchangeDeviceCode(w http.ResponseWriter, req tokenExchan
 	now := h.now()
 	h.mu.Lock()
 	grant, ok := h.devices[req.DeviceCode]
-	if !ok {
+	if !ok || grant.Registration != nil {
 		h.pruneLocked(now)
 		h.mu.Unlock()
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "unknown device_code")

@@ -84,6 +84,35 @@ Everything else under `/v1/` answers `403`, including listing or creating tokens
 - `/oauth/authorize` doesn't support `scope`.
 - Older Soma versions also ignore the scope of stored tokens. Before you downgrade, revoke restricted tokens; otherwise they get full access.
 
+## Enrollment authorities
+
+Enrollment is separate from ordinary device sign-in. Enable the optional direct HTTPS listener alongside the existing browser listener:
+
+```sh
+soma serve --tls-listen :8443 --tls-cert /path/to/chain.pem --tls-key /path/to/key.pem
+```
+
+Registered clients must verify Soma's HTTPS certificate and reach it directly or through TCP passthrough. TLS termination at a reverse proxy, forwarded certificate headers, TLS below 1.3, and resumed sessions do not work. Use independently configured, trusted addresses for the direct endpoint and the existing browser login. Do not follow redirects with registration credentials.
+
+1. With a single signing client certificate and no `Authorization` header, send `POST /oauth/device/register` with JSON `{"client_id":"callosum","label":"Home Mac","role":"enroll","credential_expires_at":0}`. Zero is durable; nonzero is an absolute Unix timestamp in seconds. The `enroll` role requires browser consent. For `inference`, use the delegated flow below. The response includes a private `device_code`, browser `user_code`, random `approval_id`, `thumbprint` (`sha256:` followed by the lowercase hex SHA-256 digest of the DER SubjectPublicKeyInfo), `interval`, `expires_in`, `expires_at`, and `credential_expires_at`.
+2. Open `/oauth/device` on the normal browser listener and enter the user code. Compare the account, device label and verified key fingerprint before selecting **Enable approvals**. Previewing a request or approving an ordinary sign-in does not authorize enrollment.
+3. Poll `POST /oauth/device/complete` with JSON `{"device_code":"SECRET"}` using the same TLS key. Respect the polling interval and back off on `slow_down`. The one-time result contains `registration_id`, `user`, `role`, `thumbprint`, `label`, `approval_id`, `created_at`, `credential_expires_at`, and `approved_by`. No bearer token is issued. Keep device codes private and out of logs. Pending requests disappear on restart; if a completion response is lost, check Connected Apps before starting over.
+
+Open [Connected Apps](/dashboard/connected-apps) on the normal browser listener to inspect and revoke your authorities. Only your signed-in account can revoke its own registrations. A revoked key cannot be registered again; use a new key and explicit consent. Authorities cannot use inference, mint bearer tokens, or manage accounts.
+
+Soma stores only public registration metadata in `<root>/registrations.json`, separately from legacy bearer tokens. Turning off the direct listener disables registration endpoints without changing ordinary login or erasing the registry. Keep the registry when rolling back or restoring state so revocations are preserved when re-enabling enrollment.
+
+### Delegate inference access
+
+1. The runtime generates a separate protected signing key. Start registration as above with `role` set to `inference`. Set `credential_expires_at` to zero for durable access or a future Unix timestamp at most 24 hours away for temporary access. No browser code can authorize inference registration.
+2. Share only `approval_id`, `thumbprint`, `expires_at` and `credential_expires_at` with the approving device over the authenticated pairing channel. Never share the private device code or key. The approver must check the fingerprint against a prior trusted commitment for the intended host and verify account, expiry and user consent or a one-use provisioning record. A matching label alone is insufficient.
+3. Using its own registered authority certificate and independently configured Soma address, the approver sends `POST /oauth/enroll` with JSON `{"approval_id":"…","thumbprint":"sha256:…","credential_expires_at":0}`. Include the exact expiry even when zero. A `204` confirms approval, not issuance. Neither the account nor the role is caller-selectable. Do not retry ambiguous approvals automatically.
+4. Only the runtime completes registration, polling as above with its own original key. Check the returned role, key, account and expiry. `approved_by` identifies the approving registration. Use the same key over direct HTTPS without an Authorization header for inference requests. Do not reuse the transport across accounts or identities.
+
+`GET /v1/whoami` reports the account, `scope: "inference"` and `registration_id`. To disconnect, the runtime calls `DELETE /v1/tokens/{registration_id}` with its own certificate and checks for `204` before discarding its key. If that fails, revoke in Connected Apps.
+
+Revocation and expiry apply to each subsequent request, even on an existing connection. Work already admitted is not rolled back. Revoking the authority prevents completion of pending approvals but does not revoke issued runtime access. In Connected Apps, match **Enrolled by** to the authority registration ID. Revoke affected runtimes separately. If completion is uncertain, check the attempt ID before starting over.
+
 ## Account settings
 
 Select your avatar on the dashboard, or open `/dashboard/settings`, to manage your own account:

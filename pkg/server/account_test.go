@@ -372,3 +372,89 @@ func TestConnectedApplications(t *testing.T) {
 		t.Error("recording activity undid the revocation")
 	}
 }
+
+func TestEnrollmentDashboardRevokesOnlyItsOwnAuthorities(t *testing.T) {
+	root, _, _, _ := setupMultiOAuthServer(t)
+	browser, direct := registrationListeners(t, root)
+	key, _ := registrationKey(t)
+	client := registrationClient(t, direct, key)
+	d := startAuthority(t, client, direct)
+	consentAuthority(t, browser, "alice", d)
+	payload := `{"device_code":"` + d.DeviceCode + `"}`
+	status, result := jsonRequest(t, client, "POST", direct.URL+"/oauth/device/complete", payload, nil)
+	var record struct {
+		ID   string `json:"registration_id"`
+		User string `json:"user"`
+	}
+	if err := json.Unmarshal([]byte(result), &record); err != nil || status != 200 || record.ID == "" || record.User != "alice" {
+		t.Fatalf("complete: %d %s", status, result)
+	}
+	for _, route := range []struct{ method, path string }{{"GET", "/v1/upstreams"}, {"POST", "/v1/tokens"}, {"GET", "/dashboard/api/tokens"}, {"POST", "/oauth/device"}} {
+		status, body := jsonRequest(t, client, route.method, direct.URL+route.path, `{"client":"test"}`, nil)
+		if status != 403 {
+			t.Fatalf("authority access to %s: %d %s", route.path, status, body)
+		}
+	}
+	// New handlers simulate restart (and the old HTTP-only deployment when
+	// only its browser listener is used).
+	browser, direct = registrationListeners(t, root)
+	client = registrationClient(t, direct, key)
+	path := browser.URL + "/dashboard/connected-apps"
+	status, page := browse(t, browser, "GET", path, "alice", "", "")
+	if status != 200 || !strings.Contains(page, d.Thumbprint) || !strings.Contains(page, "enroll") || !strings.Contains(page, "Active") {
+		t.Fatalf("dashboard after restart: %d %s", status, page)
+	}
+	if got, page := browse(t, browser, "GET", path, "bob", "", ""); got != 200 || strings.Contains(page, d.Thumbprint) {
+		t.Fatalf("other account sees authority: %d %s", got, page)
+	}
+	revoke := url.Values{"registration_id": {record.ID}}
+	for _, tc := range []struct {
+		user   string
+		status int
+	}{{"", 401}, {"bob", 404}, {"alice", 303}} {
+		resp := approve(t, noRedirectClient(), browser, "/dashboard/connected-apps", tc.user, revoke)
+		closeAccountResponse(t, resp)
+		if resp.StatusCode != tc.status {
+			t.Fatalf("revoke as %q: %d", tc.user, resp.StatusCode)
+		}
+	}
+	status, page = browse(t, browser, "GET", path, "alice", "", "")
+	if status != 200 || !strings.Contains(page, "Revoked") || !strings.Contains(page, d.Thumbprint) {
+		t.Fatalf("missing revoked authority: %d %s", status, page)
+	}
+	status, result = jsonRequest(t, client, "POST", direct.URL+"/oauth/device/register", startAuthorityJSON, nil)
+	if status != 400 || !strings.Contains(result, "invalid_grant") {
+		t.Fatalf("revoked key accepted again: %d %s", status, result)
+	}
+	tok := pollDevice(t, browser, "callosum", d.DeviceCode)
+	if tok["access_token"] != "" {
+		t.Fatal("normal listener minted a bearer for registration")
+	}
+	_, _ = authorizeDevice(t, browser, "alice", "HTTP-only sign-in", "inference")
+}
+
+func TestConnectedAppsKeepsEnrollmentLineageAfterRevocation(t *testing.T) {
+	root, _, _, _ := setupMultiOAuthServer(t)
+	records := `{"registrations":[
+ {"user":"alice","role":"enroll","registration_id":"mac-id","label":"Mac","thumbprint":"mac-key","revoked_at":1},
+ {"user":"alice","role":"inference","registration_id":"host-id","label":"Home","thumbprint":"home-key","approval_id":"home-attempt","approved_by":"mac-id"},
+ {"user":"bob","role":"inference","registration_id":"other","thumbprint":"other-key","approved_by":"other-mac"}]}`
+	if err := os.WriteFile(filepath.Join(root, "registrations.json"), []byte(records), 0600); err != nil {
+		t.Fatal(err)
+	}
+	browser, _ := registrationListeners(t, root)
+	path := "/dashboard/connected-apps"
+	status, page := browse(t, browser, "GET", browser.URL+path, "alice", "", "")
+	if status != 200 || !strings.Contains(page, "Enrolled by: <code>mac-id</code>") || !strings.Contains(page, "home-attempt") || !strings.Contains(page, "Revoke inference access") || strings.Contains(page, "other-key") {
+		t.Fatalf("lineage: %d %s", status, page)
+	}
+	resp := approve(t, noRedirectClient(), browser, path, "alice", url.Values{"registration_id": {"host-id"}})
+	closeAccountResponse(t, resp)
+	if resp.StatusCode != 303 {
+		t.Fatalf("revoke: %d", resp.StatusCode)
+	}
+	status, page = browse(t, browser, "GET", browser.URL+path, "alice", "", "")
+	if status != 200 || strings.Count(page, "Revoked") != 2 || !strings.Contains(page, "home-attempt") {
+		t.Fatalf("after revocation: %d %s", status, page)
+	}
+}

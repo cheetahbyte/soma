@@ -272,10 +272,14 @@ func (t ClientToken) useIsStale(now time.Time) bool {
 }
 
 func lockTokens(userRoot string) (func(), error) {
+	return lockStore(userRoot, "tokens.lock")
+}
+
+func lockStore(userRoot, name string) (func(), error) {
 	if err := os.MkdirAll(userRoot, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(userRoot, "tokens.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(filepath.Join(userRoot, name), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +298,11 @@ func writeTokensLocked(userRoot string, store *TokenStore) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(userRoot, ".tokens-*.json")
+	return replaceStore(TokensPath(userRoot), data)
+}
+
+func replaceStore(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
@@ -309,11 +317,11 @@ func writeTokensLocked(userRoot string, store *TokenStore) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), TokensPath(userRoot))
+		err = os.Rename(f.Name(), path)
 	}
 	if err != nil {
 		os.Remove(f.Name())
-		return fmt.Errorf("saving %s: %w", TokensPath(userRoot), err)
+		return fmt.Errorf("saving %s: %w", path, err)
 	}
 	return nil
 }
@@ -367,10 +375,15 @@ func (c *tokenCache) evict(userRoot string) {
 
 // authIdentity describes the authenticated caller attached to a request context.
 type authIdentity struct {
-	User    string
-	Client  string
-	TokenID string
-	Scope   string
+	User           string
+	Client         string
+	TokenID        string
+	RegistrationID string
+	Scope          string
+}
+
+func isSelfRevocation(r *http.Request, id string) bool {
+	return id != "" && r.Method == http.MethodDelete && r.URL.Path == "/v1/tokens/"+id
 }
 
 // checkScope returns an error unless the token's scope allows r. Scopes list
@@ -380,7 +393,7 @@ func (id authIdentity) checkScope(r *http.Request) error {
 		return nil
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/v1/whoami" ||
-		r.Method == http.MethodDelete && id.TokenID != "" && r.URL.Path == "/v1/tokens/"+id.TokenID {
+		isSelfRevocation(r, id.TokenID) || isSelfRevocation(r, id.RegistrationID) {
 		return nil
 	}
 	route := r.Method + " " + r.URL.Path
@@ -436,10 +449,11 @@ type listTokensResponse struct {
 }
 
 type whoamiResponse struct {
-	User    string `json:"user"`
-	Client  string `json:"client"`
-	TokenID string `json:"token_id"`
-	Scope   string `json:"scope,omitempty"`
+	User           string `json:"user"`
+	Client         string `json:"client"`
+	TokenID        string `json:"token_id"`
+	RegistrationID string `json:"registration_id,omitempty"`
+	Scope          string `json:"scope,omitempty"`
 }
 
 func (s *Server) postToken(w http.ResponseWriter, r *http.Request) {
@@ -515,9 +529,10 @@ func (s *Server) whoami(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(whoamiResponse{
-		User:    id.User,
-		Client:  id.Client,
-		TokenID: id.TokenID,
-		Scope:   id.Scope,
+		User:           id.User,
+		Client:         id.Client,
+		TokenID:        id.TokenID,
+		RegistrationID: id.RegistrationID,
+		Scope:          id.Scope,
 	})
 }
