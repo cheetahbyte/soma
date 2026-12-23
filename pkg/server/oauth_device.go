@@ -17,23 +17,27 @@ var deviceHTML string
 var deviceTmpl = template.Must(template.New("device").Parse(deviceHTML))
 
 type deviceView struct {
-	BrowserUser string
-	LoginURL    string
-	UserCode    string
-	Error       string
-	Approved    bool
-	Request     *deviceRequest // the pending request a signed-in person reviews
+	BrowserUser        string
+	LoginURL           string
+	UserCode           string
+	Error              string
+	Approved           bool
+	EnrollmentApproved bool
+	Request            *deviceRequest // the pending request a signed-in person reviews
 }
 
 // deviceRequest is what the approval page shows about a pending grant.
 type deviceRequest struct {
-	ClientID      string
-	Label         string
-	InferenceOnly bool
+	ClientID            string
+	Label               string
+	InferenceOnly       bool
+	Thumbprint          string
+	CredentialExpiresAt string
 }
 
 func renderDevice(w http.ResponseWriter, status int, v deviceView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	// A link opens this page with the code filled in, so it must not be framed.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
@@ -44,7 +48,7 @@ func renderDevice(w http.ResponseWriter, status int, v deviceView) {
 func (h *oauthHandler) pendingLocked(userCode string) *deviceGrantEntry {
 	h.pruneLocked(h.now())
 	grant := h.devices[h.userCodes[normalizeUserCode(userCode)]]
-	if grant == nil || grant.Approved {
+	if grant == nil || grant.Approved || (grant.Registration != nil && grant.Registration.Role != roleEnroll) {
 		return nil
 	}
 	return grant
@@ -69,6 +73,12 @@ func (h *oauthHandler) getDevice(w http.ResponseWriter, r *http.Request) {
 		if grant := h.pendingLocked(v.UserCode); grant != nil {
 			v.UserCode = formatUserCode(grant.UserCode)
 			v.Request = &deviceRequest{ClientID: grant.ClientID, Label: grant.Label, InferenceOnly: grant.Scope == scopeInference}
+			if reg := grant.Registration; reg != nil {
+				v.Request.Thumbprint = reg.Thumbprint
+				if reg.CredentialExpiresAt != 0 {
+					v.Request.CredentialExpiresAt = time.Unix(reg.CredentialExpiresAt, 0).UTC().Format(time.RFC3339)
+				}
+			}
 		} else {
 			status, v.Error = http.StatusBadRequest, "Invalid or expired device code."
 		}
@@ -117,6 +127,16 @@ func generateUserCode() (formatted string, normalized string, err error) {
 	}
 	norm := string(out[:])
 	return formatUserCode(norm), norm, nil
+}
+
+// newUserCodeLocked avoids assigning a code to two live grants.
+func (h *oauthHandler) newUserCodeLocked() (string, string, error) {
+	for {
+		formatted, norm, err := generateUserCode()
+		if err != nil || h.userCodes[norm] == "" {
+			return formatted, norm, err
+		}
+	}
 }
 
 func formatUserCode(norm string) string { return norm[:4] + "-" + norm[4:] }
@@ -171,11 +191,6 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to generate device code")
 		return
 	}
-	userCodeFormatted, userCodeNorm, err := generateUserCode()
-	if err != nil {
-		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to generate user code")
-		return
-	}
 
 	now := h.now()
 	h.mu.Lock()
@@ -183,6 +198,12 @@ func (h *oauthHandler) postDevice(w http.ResponseWriter, r *http.Request) {
 	if len(h.devices) >= maxPendingGrants {
 		h.mu.Unlock()
 		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "too many pending device authorizations")
+		return
+	}
+	userCodeFormatted, userCodeNorm, err := h.newUserCodeLocked()
+	if err != nil {
+		h.mu.Unlock()
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to generate user code")
 		return
 	}
 	h.devices[deviceCode] = &deviceGrantEntry{
@@ -248,6 +269,19 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 		})
 		return
 	}
+	enrollment := grant.Registration != nil
+	if enrollment && (isJSON || r.Header.Get("Authorization") != "" ||
+		r.PostForm.Get("approve_enrollment") != grant.Registration.Thumbprint || r.PostForm.Get("account") != user ||
+		expiredRegistration(grant.Registration.CredentialExpiresAt, h.now())) {
+		h.mu.Unlock()
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "explicit browser consent is required")
+		return
+	}
+	if !enrollment && r.PostForm.Get("approve_enrollment") != "" {
+		h.mu.Unlock()
+		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "not an enrollment request")
+		return
+	}
 	grant.Approved = true
 	grant.User = user
 	grant.UserRoot = userRoot
@@ -258,5 +292,5 @@ func (h *oauthHandler) approveDevice(w http.ResponseWriter, r *http.Request, p d
 		json.NewEncoder(w).Encode(map[string]any{"status": "approved"})
 		return
 	}
-	renderDevice(w, http.StatusOK, deviceView{Approved: true})
+	renderDevice(w, http.StatusOK, deviceView{Approved: true, EnrollmentApproved: enrollment})
 }

@@ -74,6 +74,7 @@ func NewMulti(o MultiOptions) (*Multi, error) {
 		done:     make(chan struct{}),
 	}
 	m.oauth = newOAuthHandler(oauthBackend{
+		registry:         registrationStore{root: o.Root},
 		browserUser:      o.BrowserUser,
 		browserLoginURL:  o.BrowserLoginURL,
 		usageRedirectURL: os.Getenv("SOMA_USAGE_REDIRECT_URL"),
@@ -110,6 +111,20 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 	// Deployment probes need no credentials and share the drain gate above.
 	if r.URL.Path == "/readyz" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Registration OAuth endpoints validate the TLS peer themselves.
+	switch r.URL.Path {
+	case "/oauth/device/register", "/oauth/device/complete", "/oauth/enroll":
+		m.oauth.ServeHTTP(w, r)
+		return
+	}
+
+	// A presented certificate selects registration authentication exclusively,
+	// even when the certificate is invalid or a legacy credential is supplied.
+	if r.TLS != nil && len(r.TLS.PeerCertificates) != 0 {
+		m.handleRegistration(w, r)
 		return
 	}
 
@@ -166,7 +181,62 @@ func (m *Multi) handle(w http.ResponseWriter, r *http.Request) {
 		_ = touchToken(UserDir(m.o.Root, matched), identity.TokenID, now)
 	}
 
-	srv, err := m.userServer(matched)
+	m.serveIdentity(w, r, identity)
+}
+
+func (m *Multi) handleRegistration(w http.ResponseWriter, r *http.Request) {
+	denied := errors.New("soma: registration identity not authorized for this route")
+	if !strings.HasPrefix(r.URL.Path, "/v1/") {
+		writeError(w, http.StatusForbidden, false, denied)
+		return
+	}
+	now := time.Now()
+	key, ok := registrationPeer(r, now)
+	if !ok {
+		writeError(w, http.StatusForbidden, false, denied)
+		return
+	}
+	store := registrationStore{root: m.o.Root}
+	rec, err := store.active(key, now)
+	if err != nil && !errors.Is(err, errRegistrationNotFound) {
+		writeError(w, http.StatusInternalServerError, false, errors.New("soma: could not read registrations"))
+		return
+	}
+	if err != nil || rec.Role != roleInference {
+		writeError(w, http.StatusForbidden, false, denied)
+		return
+	}
+	users, err := m.loadUsers()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, false, fmt.Errorf("soma: reading users.json: %w", err))
+		return
+	}
+	if _, ok := users[rec.User]; !ok {
+		writeError(w, http.StatusForbidden, false, denied)
+		return
+	}
+	identity := authIdentity{User: rec.User, Client: "callosum", RegistrationID: rec.ID, Scope: scopeInference}
+	if err := identity.checkScope(r); err != nil {
+		writeError(w, http.StatusForbidden, false, err)
+		return
+	}
+	if isSelfRevocation(r, identity.RegistrationID) {
+		if err := store.revoke(identity.User, identity.RegistrationID, time.Now()); err != nil {
+			if errors.Is(err, errRegistrationNotFound) {
+				writeError(w, http.StatusNotFound, false, err)
+			} else {
+				writeError(w, http.StatusInternalServerError, false, errors.New("soma: could not revoke registration"))
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	m.serveIdentity(w, r, identity)
+}
+
+func (m *Multi) serveIdentity(w http.ResponseWriter, r *http.Request, identity authIdentity) {
+	srv, err := m.userServer(identity.User)
 	if errors.Is(err, errMultiClosed) {
 		writeDraining(w)
 		return

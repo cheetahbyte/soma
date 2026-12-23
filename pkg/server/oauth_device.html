@@ -25,6 +25,7 @@
   <h1>Authorize a device</h1>
   {{if .Approved}}
   <div class="ok">Device approved. You may close this window and return to your terminal.</div>
+  {{if .EnrollmentApproved}}<p><a href="/dashboard/connected-apps">Manage enrollment authorities in Connected Apps</a></p>{{end}}
   {{else}}
   {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
   {{if .Request}}
@@ -33,7 +34,12 @@
     <dt>Device</dt><dd><bdi>{{or .Request.Label "No name given"}}</bdi></dd>
     <dt>Program</dt><dd><bdi>{{.Request.ClientID}}</bdi></dd>
     <dt>Access</dt>
-    {{if .Request.InferenceOnly}}
+    {{if .Request.Thumbprint}}
+    <dd>Enrollment authority: this device can authorize new runtimes to spend from your account. It cannot run models, change your account, or approve another authority.</dd>
+    <dt>Account</dt><dd><bdi>{{.BrowserUser}}</bdi></dd>
+    <dt>Verified key fingerprint</dt><dd><bdi>{{.Request.Thumbprint}}</bdi></dd>
+    <dt>Expires</dt><dd>{{or .Request.CredentialExpiresAt "Never"}}</dd>
+    {{else if .Request.InferenceOnly}}
     <dd>Inference only: list and run models with your provider accounts, and read your username and default model. It cannot change your account or authorize other devices.</dd>
     {{else}}
     <dd>Full API access: run models, read your usage, and create or revoke access for other programs.</dd>
@@ -42,7 +48,11 @@
   <p>Approve only if you started this and the device shows the same code.</p>
   <form method="POST" action="/oauth/device">
     <input type="hidden" name="user_code" value="{{.UserCode}}">
-    <button type="submit">Approve as {{.BrowserUser}}</button>
+    {{if .Request.Thumbprint}}
+    <p>Check that the fingerprint matches the one on your device.</p>
+    <input type="hidden" name="account" value="{{.BrowserUser}}">
+    <button type="submit" name="approve_enrollment" value="{{.Request.Thumbprint}}">Enable approvals as {{.BrowserUser}}</button>
+    {{else}}<button type="submit">Approve as {{.BrowserUser}}</button>{{end}}
   </form>
   {{else if and .UserCode (not .BrowserUser)}}
   <div class="code">{{.UserCode}}</div>

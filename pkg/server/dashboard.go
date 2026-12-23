@@ -58,7 +58,8 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		m.accountAPI(w, r)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	registrations := r.URL.Path == connectedRegistrationsPath
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !(registrations && r.Method == http.MethodPost) {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -73,7 +74,7 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	app := webApp()
 	api := r.URL.Path == DashboardPath+"/api"
-	if file := strings.TrimPrefix(r.URL.Path, DashboardPath+"/"); !api && file != r.URL.Path && file != "" && file != "index.html" {
+	if file := strings.TrimPrefix(r.URL.Path, DashboardPath+"/"); !api && !registrations && file != r.URL.Path && file != "" && file != "index.html" {
 		if f, err := fs.Stat(app, file); err == nil && !f.IsDir() {
 			// Built file names carry a content hash.
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -97,15 +98,19 @@ func (m *Multi) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := users[viewer]; !ok {
-		if api || m.o.BrowserLoginURL == "" {
+		if api || r.Method == http.MethodPost || m.o.BrowserLoginURL == "" {
 			http.Error(w, "Not signed in", http.StatusUnauthorized)
 			return
 		}
 		returnTo := DashboardPath
-		if r.URL.Path == SettingsPath {
-			returnTo = SettingsPath
+		if r.URL.Path == SettingsPath || registrations {
+			returnTo = r.URL.Path
 		}
 		http.Redirect(w, r, m.o.BrowserLoginURL+"?return_to="+url.QueryEscape(returnTo), http.StatusFound)
+		return
+	}
+	if registrations {
+		m.dashboardRegistrations(w, r, viewer)
 		return
 	}
 	if api {

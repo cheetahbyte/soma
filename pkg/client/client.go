@@ -53,9 +53,16 @@ func newClient(cfg *config.Config, p config.ProviderConfig) (*client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("soma provider %q: %w", p.Name, err)
 	}
+	return newRemote(cfg, p, token, false)
+}
+
+func newRemote(cfg *config.Config, p config.ProviderConfig, token string, tlsOnly bool) (*client, error) {
 	u, err := url.Parse(p.BaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, httpwire.Redact(fmt.Errorf("soma provider %q: baseUrl must be an http(s) server URL without credentials, query, or fragment", p.Name), token)
+	}
+	if tlsOnly && (u.Scheme != "https" || strings.Contains(p.BaseURL, "#")) {
+		return nil, fmt.Errorf("soma provider %q: TLS identity requires an HTTPS baseUrl without a fragment", p.Name)
 	}
 	upstream := p.Upstream
 	if upstream == "" {
@@ -478,7 +485,9 @@ func (c *client) request(ctx context.Context, method, path string, body []byte) 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	req.Header.Set(wire.HeaderProtocol, strconv.Itoa(wire.Version))
 	req.Header.Set("User-Agent", httpwire.UserAgent())
 	if tp := trace.TraceparentFromContext(ctx); tp != "" {

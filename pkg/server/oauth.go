@@ -25,6 +25,7 @@ const (
 )
 
 type oauthBackend struct {
+	registry registrationStore
 	// browserUser is the trusted SSO session lookup; "" means no session.
 	browserUser func(*http.Request) (string, error)
 	// userRoot resolves a signed-in user's account; ok is false when it is gone.
@@ -44,15 +45,16 @@ type authCodeEntry struct {
 }
 
 type deviceGrantEntry struct {
-	DeviceCode string
-	UserCode   string // normalized (uppercase, no hyphen)
-	ClientID   string
-	Label      string
-	Scope      string // "" grants full access
-	ExpiresAt  time.Time
-	Approved   bool
-	User       string
-	UserRoot   string
+	DeviceCode   string
+	UserCode     string // normalized (uppercase, no hyphen)
+	ClientID     string
+	Label        string
+	Scope        string // "" grants full access
+	ExpiresAt    time.Time
+	Approved     bool
+	User         string
+	UserRoot     string
+	Registration *registrationIntent
 }
 
 type oauthHandler struct {
@@ -60,26 +62,34 @@ type oauthHandler struct {
 	mux     *http.ServeMux
 	now     func() time.Time
 
-	mu        sync.Mutex
-	codes     map[string]authCodeEntry
-	devices   map[string]*deviceGrantEntry
-	userCodes map[string]string // normalized user_code -> device_code
+	mu               sync.Mutex
+	codes            map[string]authCodeEntry
+	devices          map[string]*deviceGrantEntry
+	userCodes        map[string]string            // normalized user_code -> device_code
+	approvals        map[string]*deviceGrantEntry // inference approval ID -> grant
+	enrollmentMisses map[string]int               // authenticated authority ID -> misses this minute
+	enrollmentWindow int64
 }
 
 func newOAuthHandler(backend oauthBackend) *oauthHandler {
 	h := &oauthHandler{
-		backend:   backend,
-		mux:       http.NewServeMux(),
-		now:       time.Now,
-		codes:     map[string]authCodeEntry{},
-		devices:   map[string]*deviceGrantEntry{},
-		userCodes: map[string]string{},
+		backend:          backend,
+		mux:              http.NewServeMux(),
+		now:              time.Now,
+		codes:            map[string]authCodeEntry{},
+		devices:          map[string]*deviceGrantEntry{},
+		userCodes:        map[string]string{},
+		approvals:        map[string]*deviceGrantEntry{},
+		enrollmentMisses: map[string]int{},
 	}
 	h.mux.HandleFunc("GET /oauth/authorize", h.getAuthorize)
 	h.mux.HandleFunc("POST /oauth/authorize", h.postAuthorize)
 	h.mux.HandleFunc("GET /oauth/device", h.getDevice)
 	h.mux.HandleFunc("POST /oauth/device", h.postDevice)
 	h.mux.HandleFunc("POST /oauth/token", h.postToken)
+	h.mux.HandleFunc("POST /oauth/device/register", h.postRegister)
+	h.mux.HandleFunc("POST /oauth/device/complete", h.postComplete)
+	h.mux.HandleFunc("POST /oauth/enroll", h.postEnroll)
 	return h
 }
 
@@ -146,11 +156,18 @@ func (h *oauthHandler) pruneLocked(now time.Time) {
 			delete(h.codes, k)
 		}
 	}
-	for k, d := range h.devices {
-		if now.After(d.ExpiresAt) {
-			delete(h.devices, k)
-			delete(h.userCodes, d.UserCode)
+	for _, d := range h.devices {
+		if !now.Before(d.ExpiresAt) || (d.Registration != nil && expiredRegistration(d.Registration.CredentialExpiresAt, now)) {
+			h.removeDeviceLocked(d)
 		}
+	}
+}
+
+func (h *oauthHandler) removeDeviceLocked(d *deviceGrantEntry) {
+	delete(h.devices, d.DeviceCode)
+	delete(h.userCodes, d.UserCode)
+	if d.Registration != nil {
+		delete(h.approvals, d.Registration.ApprovalID)
 	}
 }
 

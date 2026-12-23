@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"io"
@@ -37,13 +38,25 @@ func drainLimit(seconds string) time.Duration {
 func serveCommand(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:7662", "address to serve on")
+	tlsAddr := fs.String("tls-listen", "", "additional direct HTTPS address for device identities")
+	certPath := fs.String("tls-cert", "", "HTTPS certificate chain (PEM)")
+	keyPath := fs.String("tls-key", "", "HTTPS private key (PEM)")
 	hostname := fs.String("hostname", "soma", "host name on the tailnet")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>]")
+	if fs.NArg() > 0 || (*tlsAddr != "") != (*certPath != "") || (*tlsAddr != "") != (*keyPath != "") {
+		fmt.Fprintln(os.Stderr, "usage: soma serve [--listen <addr>] [--hostname <name>] [--tls-listen <addr> --tls-cert <file> --tls-key <file>]")
 		return 2
+	}
+	var identityTLS *tls.Config
+	if *tlsAddr != "" {
+		cert, err := tls.LoadX509KeyPair(*certPath, *keyPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "soma: HTTPS certificate:", err)
+			return 1
+		}
+		identityTLS = deviceTLS(cert)
 	}
 	dir, err := root()
 	if err != nil {
@@ -99,7 +112,17 @@ func serveCommand(args []string) int {
 	}
 	handler := login.wrap(s.Handler())
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 30 * time.Second}
-	served := make(chan error, 2)
+	served := make(chan error, 3)
+	if identityTLS != nil {
+		secure, err := tls.Listen("tcp", *tlsAddr, identityTLS)
+		if err != nil {
+			ln.Close()
+			fmt.Fprintln(os.Stderr, "soma:", err)
+			return 1
+		}
+		go func() { served <- hs.Serve(secure) }()
+		fmt.Fprintln(os.Stderr, "soma: HTTPS listening on", secure.Addr())
+	}
 	go func() { served <- hs.Serve(ln) }()
 	fmt.Fprintln(os.Stderr, "soma: listening on", ln.Addr())
 
@@ -120,7 +143,7 @@ func serveCommand(args []string) int {
 	select {
 	case <-ctx.Done():
 		stop() // A second signal can interrupt the drain.
-		// Keep both listeners up so new work gets a retryable response.
+		// Keep all listeners up so new work gets a retryable response.
 		select {
 		case <-s.BeginDrain():
 		case <-time.After(drainLimit(os.Getenv("RAILWAY_DEPLOYMENT_DRAINING_SECONDS"))):
@@ -149,4 +172,10 @@ func serveCommand(args []string) int {
 		tailnet.Close()
 	}
 	return code
+}
+
+// TLS verifies possession; Soma authorizes the public key on each request.
+// A browser can still visit the consent page without a client certificate.
+func deviceTLS(cert tls.Certificate) *tls.Config {
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequestClientCert, SessionTicketsDisabled: true}
 }
