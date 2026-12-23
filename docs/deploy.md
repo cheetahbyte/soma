@@ -43,6 +43,7 @@ The build copies the whole repository, including `go.work` and `go.work.sum`, be
    | Variable | Value |
    | --- | --- |
    | `SOMA_OIDC_ISSUER`, `SOMA_OIDC_CLIENT_ID`, `SOMA_OIDC_CLIENT_SECRET`, `SOMA_OIDC_REDIRECT_URL` | The Authentik settings from [Configure Soma](oidc.md#configure-soma). The server refuses to start without them. |
+   | `SOMA_PUBLIC_ORIGIN` | Optional. The `https://` origin clients use through Railway's TLS proxy. Setting it enables [request proof](request-proof.md) for registered keys; leave it unset to keep request proof off. |
    | `TS_AUTHKEY` | The Tailscale auth key. Without it the server listens only on `--listen`, and laptops cannot reach it. |
 
    Never commit the client secret or the auth key. Use placeholders in notes and scripts. Don't set `SOMA_TOKEN`: it's for [single-user mode](single-user.md), and the server refuses to start with both.
