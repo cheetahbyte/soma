@@ -4,6 +4,7 @@
 
 - **Breaking:** Public Go packages moved under `pkg/`. Dashboard calculations and tracing moved under `internal/`. See [Update imports](docs/library.md#update-imports).
 
+- Approving a device in the browser works again. The page's referrer policy made browsers send `Origin: null`, and the server answered `authentication check failed`.
 - Device sign-in returns `verification_uri_complete`, a link with the user code filled in. The approval page shows the code, device label, program, and access before you approve, also for a typed code. Clients that show `verification_uri` and `user_code` keep working.
 - Devices can request `scope=inference` for a token that can only discover and run models, read preferences and its own identity, and revoke itself. Tokens without a scope keep full API access. See [Device sign-in](docs/server.md#device-sign-in), and revoke scoped tokens before you downgrade Soma.
 - `/dashboard/settings` sets an account's default model and reasoning effort, which its programs read from `GET /v1/preferences`. It also lists connected applications with their last activity and revokes them one by one. `GET /v1/tokens` gained `scope` and `lastUsed`, and `GET /v1/whoami` gained `scope`.

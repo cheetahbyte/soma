@@ -458,3 +458,29 @@ func TestConnectedAppsKeepsEnrollmentLineageAfterRevocation(t *testing.T) {
 		t.Fatalf("after revocation: %d %s", status, page)
 	}
 }
+
+// Browsers send "Origin: null" with a form whose page has the referrer policy
+// no-referrer. The approval page must leave them the origin that verify needs.
+func TestDevicePageLetsBrowsersApprove(t *testing.T) {
+	_, ts, _, _ := setupMultiOAuthServer(t)
+	d := startDevice(t, ts, url.Values{"client_id": {"callosum"}, "scope": {"inference"}})
+	req, err := http.NewRequest("GET", d.Complete, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "test-user", Value: "alice"})
+	page, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAccountResponse(t, page)
+	policy := page.Header.Get("Referrer-Policy")
+	if policy != "same-origin" {
+		t.Errorf("referrer policy %q: the code in the link must stay on this origin, and forms need theirs", policy)
+	}
+	resp := approve(t, http.DefaultClient, ts, "/oauth/device", "alice", url.Values{"user_code": {d.UserCode}})
+	closeAccountResponse(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("approval answered %d", resp.StatusCode)
+	}
+}

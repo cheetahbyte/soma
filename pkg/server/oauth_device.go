@@ -37,7 +37,9 @@ type deviceRequest struct {
 
 func renderDevice(w http.ResponseWriter, status int, v deviceView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Not no-referrer: browsers then send "Origin: null" with the approval, which
+	// verify refuses. The code in the link still never leaves this origin.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	// A link opens this page with the code filled in, so it must not be framed.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.WriteHeader(status)
